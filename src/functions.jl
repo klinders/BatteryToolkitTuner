@@ -149,3 +149,24 @@ function load_datasets()
     return real_data
 
 end
+
+# Anode LAM of the calendar cells, in the same order as the first nine entries of load_datasets()
+function load_calendar_lam()
+    lam_data = Vector{DataFrame}()
+
+    data = matread(joinpath(@__DIR__,"../data/Kuzhiyil/RPTx_analysis_data.mat"))
+
+    for T in [0, 25, 45]
+        for soc in [30, 50, 80]
+            d = data["Temperature_$(T)"]["SOC_$(soc)"]
+            # The file stores LAM in percent
+            push!(lam_data, DataFrame((
+                t=Float64.(vec(d["LAM_days"])),
+                lam_n=vec(d["LAM_mean"])/100,
+                lam_n_std=vec(d["LAM_std"])/100
+            )))
+        end
+    end
+
+    return lam_data
+end
