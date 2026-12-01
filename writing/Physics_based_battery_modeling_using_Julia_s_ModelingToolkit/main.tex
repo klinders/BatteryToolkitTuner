@@ -1,0 +1,846 @@
+%% 
+%% Copyright 2019-2024 Elsevier Ltd
+%% 
+%% This file is part of the 'CAS Bundle'.
+%% --------------------------------------
+%% 
+%% It may be distributed under the conditions of the LaTeX Project Public
+%% License, either version 1.3c of this license or (at your option) any
+%% later version.  The latest version of this license is in
+%%    http://www.latex-project.org/lppl.txt
+%% and version 1.3c or later is part of all distributions of LaTeX
+%% version 1999/12/01 or later.
+%% 
+%% The list of all files belonging to the 'CAS Bundle' is
+%% given in the file `manifest.txt'.
+%% 
+%% Template article for cas-dc documentclass for 
+%% double column output.
+
+\documentclass[a4paper,fleqn]{cas-dc}
+
+% If the frontmatter runs over more than one page
+% use the longmktitle option.
+
+%\documentclass[a4paper,fleqn,longmktitle]{cas-dc}
+
+\usepackage[numbers]{natbib}
+%\usepackage[authoryear]{natbib}
+%\usepackage[authoryear,longnamesfirst]{natbib}
+\usepackage{graphicx} % Required for inserting images
+\usepackage{tikz}
+\usepackage{mathtools}
+\usepackage{cases}
+\usepackage{subcaption}
+
+%%%Author macros
+\def\tsc#1{\csdef{#1}{\textsc{\lowercase{#1}}\xspace}}
+\tsc{WGM}
+\tsc{QE}
+%%%
+
+% Uncomment and use as if needed
+%\newtheorem{theorem}{Theorem}
+%\newtheorem{lemma}[theorem]{Lemma}
+%\newdefinition{rmk}{Remark}
+%\newproof{pf}{Proof}
+%\newproof{pot}{Proof of Theorem \ref{thm}}
+
+\begin{document}
+\let\WriteBookmarks\relax
+\def\floatpagepagefraction{1}
+\def\textpagefraction{.001}
+
+% Short title
+\shorttitle{Physics-based battery modeling using Julia's ModelingToolkit}    
+
+% Short author
+\shortauthors{Koen Linders, Moumita Rana, Gautham Ram Chandra Mouli}  
+
+% Main title of the paper
+\title [mode = title]{Physics-based battery modeling using Julia's ModelingToolkit}  
+
+% Title footnote mark
+% eg: \tnotemark[1]
+% \tnotemark[1] 
+
+% Title footnote 1.
+% eg: \tnotetext[1]{Title footnote text}
+% \tnotetext[1]{} 
+
+% First author
+%
+% Options: Use if required
+% eg: \author[1,3]{Author Name}[type=editor,
+%       style=chinese,
+%       auid=000,
+%       bioid=1,
+%       prefix=Sir,
+%       orcid=0000-0000-0000-0000,
+%       facebook=<facebook id>,
+%       twitter=<twitter id>,
+%       linkedin=<linkedin id>,
+%       gplus=<gplus id>]
+
+\author[1]{Koen Linders}[orcid=0009-0009-4221-5476]
+
+% Corresponding author indication
+\cormark[1]
+
+% Footnote of the first author
+% \fnmark[1]
+
+% Email id of the first author
+\ead{k.s.j.linders@tudelft.nl}
+
+% URL of the first author
+% \ead[url]{}
+
+% Credit authorship
+% eg: \credit{Conceptualization of this study, Methodology, Software}
+\credit{Conceptualization, Formal analysis, Methodology, Software, Validation, Visualization, Writing – original draft}
+
+% Address/affiliation
+\affiliation[1]{organization={Delft University of Technology},
+addressline={Mekelweg 5},
+postcode={2628CD},
+city={Delft},
+country={The Netherlands}}
+
+\author[1]{Moumita Rana}[orcid=0000-0002-9348-4491]
+
+
+% Footnote of the second author
+% \fnmark[2]
+
+% Email id of the second author
+% \ead{}
+
+% URL of the second author
+% \ead[url]{}
+
+% Credit authorship
+\credit{Validation, Supervision, Writing – review and editing}
+
+\author[1]{Gautham Ram Chandra Mouli}[orcid=0000-0003-1997-4959]
+
+% Footnote of the second author
+% \fnmark[2]
+
+% Email id of the second author
+\ead{g.r.chandramouli@tudelft.nl}
+
+% URL of the second author
+% \ead[url]{}
+
+% Credit authorship
+\credit{Conceptualization, Funding acquisition, Supervision, Writing – review and editing}
+
+% Corresponding author text
+\cortext[1]{Corresponding author}
+
+% Footnote text
+% \fntext[1]{}
+
+% For a title note without a number/mark
+%\nonumnote{}
+
+% Here goes the abstract
+\begin{abstract}
+Here goes the abstract%% Remove this line from your manuscript.
+\end{abstract}
+
+% Use if graphical abstract is present
+\begin{graphicalabstract}
+\includegraphics[width=\textwidth]{Graphcal abstract.pdf}
+\end{graphicalabstract}
+
+% Research highlights
+\begin{highlights}
+\item 
+\item 
+\item 
+\end{highlights}
+
+
+%\nocite{*}
+
+% Keywords
+% Each keyword is seperated by \sep
+\begin{keywords}
+ \sep \sep \sep
+\end{keywords}
+
+\maketitle
+
+\section{Introduction}
+Reliable prediction of lithium-ion battery lifetime is increasingly important for the electrification of transportation and stationary energy storage. Battery degradation results from a complex interaction of electrochemical, mechanical, and transport processes, including SEI growth, lithium plating, particle cracking, loss of active material (LAM), and dissolution of cathode material. These mechanisms occur on different time scales and interact with one another, making accurate lifetime prediction challenging. Physics-based models provide a physically interpretable framework for describing these processes, but increasing model complexity generally comes at the cost of computational speed.
+
+The Doyle--Fuller--Newman (DFN) model provides a detailed description of battery electrochemistry, while reduced-order models such as the single-particle model (SPM) and single-particle model with electrolyte (SPMe) offer a compromise between physical fidelity and computational cost. The SPMe is particularly attractive for degradation modelling because it retains electrolyte dynamics while avoiding the full spatial resolution of the DFN. This makes it suitable for applications requiring repeated simulations, such as parameter estimation, optimisation, uncertainty quantification, and lifetime prediction \cite{MarquisEtAl2019,BrosaPlanellaWidanage2023}.
+
+Recent studies have demonstrated the importance of coupling multiple degradation mechanisms, since different mechanisms can dominate under different operating conditions and can produce similar observable capacity or resistance fade \cite{OKaneEtAl2022}. Consequently, fitting a model to capacity fade alone does not necessarily ensure that its underlying degradation mechanisms are physically representative. Experimentally parameterised models that simultaneously capture multiple degradation pathways are therefore highly valuable. However, increasing the number of coupled mechanisms also increases the computational cost, making fast model implementations essential when large numbers of simulations are required.
+
+Open-source frameworks such as PyBaMM have substantially advanced physics-based battery modelling by providing flexible model construction and multiple numerical backends \cite{Sulzer2021}. PyBaMM also supports compiled model representations, meaning that the distinction is not simply between interpreted and compiled code. Instead, the present work takes a more specialised approach in which the complete model is defined symbolically in Julia using ModelingToolkit.jl \cite{ma2021modelingtoolkit}. This allows the model structure to be processed before numerical simulation, including structural simplification, automatic generation of derivatives and Jacobians, and exploitation of system sparsity. Once defined, the model can be compiled into an efficient numerical representation, which is particularly advantageous when the same model must be evaluated repeatedly during parameter fitting or lifetime simulations.
+
+\colorbox{yellow}{Expand the gap and contributions}
+
+Several Julia-based battery modelling frameworks already provide high-performance electrochemical models, including JuBat, BattMo.jl, and JuliaSimBatteries. However, their model scope and degradation capabilities differ considerably. BatteryToolkit.jl builds on this ecosystem by providing a reduced-order SPMe implementation with coupled degradation physics.
+
+\begin{table*}[htbp]
+\centering
+\caption{Selected physics-based battery modelling frameworks available in Julia.}
+\label{tab:julia_models}
+\begin{tabular}{p{3cm}p{2.8cm}p{3cm}p{5.7cm}}
+\hline
+\textbf{Framework} & \textbf{Reference} & \textbf{Model} & \textbf{Degradation mechanisms} \\
+\hline
+JuBat & \cite{AiLiu2024} & SPM, SPMe, P2D & -\\
+BattMo.jl & \cite{RaynaudEtAl2026} & DFN/P2D & SEI, Li plating,  \\
+JuliaSimBatteries & -- & SPM, SPMe, DFN & SEI, LAM \\
+\textbf{BatteryToolkit.jl} & \textbf{This work} & \textbf{SPMe} & \textbf{SEI, Li plating, Cracking, LAM, and TM dissolution} \\
+\hline
+\end{tabular}
+\end{table*}
+
+In this work, we develop and experimentally parameterise an SPMe model incorporating five coupled degradation mechanisms: SEI growth, reversible lithium plating, particle cracking, LAM, and cathode dissolution. The complete model is implemented in Julia using ModelingToolkit, providing a single-language environment for model definition, symbolic processing, numerical solution, and parameter estimation. The resulting implementation combines the physical interpretability of a multi-mechanism degradation model with the computational efficiency required for extensive simulation.
+
+The main contribution is therefore a fast, experimentally parameterised degradation model that bridges the gap between physical model complexity and computational cost. By combining five coupled degradation mechanisms with a reduced-order electrochemical formulation and symbolic model optimisation, BatteryToolkit.jl provides a framework suitable for lifetime prediction and for the repeated simulations required for parameter identification, optimisation, and uncertainty analysis.
+
+\section{The SPMe model}
+The SPMe model is an improvement on the widely used SPM physics-based model. With the SPM, the battery electrodes are represented by a single spherical particle. This simplifies the geometry and speeds up computation compared to detailed physics-based models. In the SPM, the electrolyte diffusion and conductivity are neglected, giving higher errors in voltage predictions. With the SPMe model, the electrolyte diffusion and conductivity are added to the SPM model, giving higher accuracy. The SPMe model in this article is based on the models from \citeauthor{MarquisEtAl2019} \cite{MarquisEtAl2019} and \citeauthor{BrosaPlanellaWidanage2023} \cite{BrosaPlanellaWidanage2023}. 
+The SPMe model can be represented as shown in Figure~\ref{fig:cell_model}. Both the particles and the electrolyte regions are in 1D. For the particles, we use the radial coordinate $r$, and for the electrode dimension, we use $x$. 
+
+\begin{figure*}[h]
+    \centering
+    \includegraphics[width=0.9\textwidth]{SPMe degradation model_smaller.pdf}
+    \caption{Overview of the SPMe model with all the mechanisms added to the degradation model. The SPMe model consists of two electrodes, with the electrolyte modelled along the macro dimension $x$ and the active material represented by two averaged spherical particles.}
+    \label{fig:cell_model}
+\end{figure*}
+
+\subsection{Solid Particles}
+The solid particle is modelled as a sphere with radius $R_k$ where $k \in \{n,p\}$ for the negative and positive electrode, respectively. The concentration of lithium in the solid particle is denoted by $c_k(r,t)$ where $r$ is the radial position in the particle and $t$ is time. The flux of lithium into the particle is given by $J_k(t)$, which is uniform across the electrode.
+
+The governing equation for the concentration in the solid particle is given by Fick's second law in spherical coordinates as shown in Equation~(\ref{eq:fick}) \cite{MarquisEtAl2019}\cite{BrosaPlanellaWidanage2023}\cite{AiEtAl2019}. 
+
+\begin{eqnarray}
+    \frac{\partial c_k}{\partial t} = \frac{1}{r^2}\frac{\partial}{\partial r}\left( r^2 D_k(c_k,T) \sigma_s \frac{\partial c_k}{\partial r} \right) \label{eq:fick}\\
+    \frac{\partial c_k}{\partial r}\Bigg|_{r=0} = 0 \quad,\quad     
+    -D_k(c_k)\frac{\partial c_k}{\partial r}\Bigg|_{r=R_k} = \frac{j_k}{F}\label{eq:fick_bounds}\\
+    c_k\big|_{t=0} = c_{k,0}
+\end{eqnarray}
+
+The diffusivity $D_k$ is dependent on the lithium concentration and the temperature. The effective diffusivity of the particle is also dependent on the stress in the particle. This is modelled using the stress correction factor $\sigma_s$ \cite{AiEtAl2019}. 
+
+\begin{eqnarray}
+    \sigma_s = 1 + \theta_M (c_k(r) - c_{\sigma,0})\\
+    \theta_M = \frac{\Omega}{R T} \frac{2 \Omega E}{9 (1 - \nu)}\\
+    c_{\sigma,0}=0
+\end{eqnarray}
+
+The boundary conditions of the concentration equation in Equation~(\ref{eq:fick}) are given in Equation~(\ref{eq:fick_bounds}). In the centre of the particle ($r=0$), the concentration is symmetric and thus the change in concentration is zero. At the edge of the particle ($r=R_k$), the flux is determined by the interfacial current density $j_{k}$. This interfacial current density can be calculated for the negative and positive particle using Equation~(\ref{eq:j_n}) and Equation~(\ref{eq:j_p}). 
+
+\begin{equation}\label{eq:j_n}
+    j_n = \frac{I_{app}}{a_nL_n} - j_{sei} - j_{pl} - j_{sei,cr} \\
+\end{equation}
+
+\begin{equation}\label{eq:j_p}
+    j_p = \frac{-I_{app}}{a_pL_p}
+\end{equation}
+
+The intercalation current at the negative particle $j_n$ is reduced by the reaction currents going to the SEI formation $j_{sei}$, lithium plating $j_{pl}$, and SEI formation on the cracks $j_{sei,cr}$. These values will be introduced in section~\ref{sec:degradation_mechanisms}.
+
+$a_k$ represents the active material surface area to volume ratio, given by the electrode porosity $\epsilon_k$. $L_k$ and $R_k$ are the electrode thickness and the particle radius, respectively.
+
+\begin{equation}
+    a_k = \frac{3 \epsilon_k}{R_k}
+\end{equation}
+
+\subsection{Electrolyte Concentration}
+The concentration of lithium through the electrolyte is determined by the diffusion and migration as shown in Equation~(\ref{eq:electrolyte}) with boundary conditions shown in Equation~(\ref{eq:electrolyte_bounds}).
+
+\begin{equation}\label{eq:electrolyte}
+    \begin{split}
+        \frac{\partial (\epsilon c_e)}{\partial t} = \frac{\partial}{\partial x} \left( D_{e}(c_e,T) \mathcal{B}(x,t) \frac{\partial c_e}{\partial x}\right\\
+        \left + \frac{t^+(c_e)}{F}i_e \right) + \frac{J_{src}}{F}
+    \end{split}
+\end{equation}
+
+\begin{equation}\label{eq:electrolyte_bounds}
+        \frac{\partial c_e}{\partial x}\Bigg|_{x=0} = 0 \quad,\quad \frac{\partial c_e}{\partial x}\Bigg|_{x=L} = 0
+\end{equation}
+
+The first term $D_e(c_e,T)\mathcal{B}(x,t)\frac{\partial c_e}{\partial x}$ represents the diffusion of the lithium through the electrolyte. 
+The diffusion is determined by the electrolyte diffusivity $D_e$ and the transport efficiency $\mathcal{B}$. The diffusivity of the electrolyte is a function of concentration and temperature. The transport efficiency represents the tortuosity of the electrodes and is calculated using Equation~(\ref{eq:bruggeman}) \cite{Bruggeman1935,MarquisEtAl2019}.
+
+\begin{equation}\label{eq:bruggeman}
+    \mathcal{B}(x,t) = \epsilon(x,t)^{b_k}\\
+\end{equation}
+
+The second term $\frac{1-t^+(c_e)}{F}i_e$ is the migration due to the applied current. Where $t^+$ is the cation transference number, representing the fraction of Li in the ionic current through the electrolyte. The current term $i_e$ depends on the position $x$ because the current from the particles accumulates across the electrodes. As shown in Equation~(\ref{eq:i_e}).
+
+\begin{equation}\label{eq:i_e}
+    i_e =     
+    \begin{cases}
+      \frac{x}{L_n}i_{app}, & 0 \leq x < L_n \\
+      i_{app}, & L_n \leq x < L - L_p \\
+      \frac{L-x}{L_p}i_{app}, & L - L_p \leq x \leq L
+    \end{cases} \\
+\end{equation}
+
+The third term is the source term in the positive and negative electrodes defined by Equation~(\ref{eq:source_terms}). This represents the current of ions from and to the solid particles. In this model, we assume the current is evenly distributed over the electrode \cite{MarquisEtAl2019}.
+
+\begin{equation}\label{eq:source_terms}
+        J_{src} =     
+    \begin{cases}
+      \frac{i_{app}}{L_n}, & 0 \leq x < L_n \\
+      0, & L_n \leq x < L - L_p \\
+      -\frac{i_{app}}{L_p}, & L - L_p \leq x \leq L
+    \end{cases} \\
+\end{equation}
+
+\subsection{Potentials}
+
+\subsection{Finite Volume Method}
+The particle and electrolyte diffusion equations are discretised in space using the Finite Volume Method (FVM). The FVM reduces the partial differential equations to ordinary differential equations and ensures mass conservation by dividing the domain into discrete volumes.
+
+\subsubsection{Solid particle concentration}
+The solid particle is divided into $N_r$ segments of width $\Delta r = R_k/N_r$. The concentration in each segment is represented by a single value located at the centre of the segment. The discretisation points are shown in Figure \ref{fig:electrode_discretization}.
+
+% Figure of three discretisation points
+\begin{figure}
+    \centering
+    \begin{tikzpicture}
+        % draw west region
+        \draw[] (1,0) arc (0:30:1);
+        % draw middle region
+        \draw[] (2,0) arc (0:30:2);
+        % draw east region
+        \draw[] (3,0) arc (0:30:3);
+        \draw[] (4,0) arc (0:30:4);
+
+        \draw[] node at (1.5,0.3) {W};
+        \draw[] node at (2.5,0.3) {P};
+        \draw[] node at (3.5,0.3) {E};
+
+        % Draw the regions
+        \draw[->] (0,0) -- (5,0) node[right] {$r$};
+        % west internal node
+        \node at (2, -0.3) {$r_w$};
+        % east internal node
+        \node at (3, -0.3) {$r_e$};
+        % center node
+        \node at (2.5, -0.3) {$r_p$};
+
+        \draw[<->] (2, -0.5) -- (3, -0.5) node[midway, below] {$\Delta r$};
+    \end{tikzpicture}
+    \caption{Discretisation points in the solid particle}
+    \label{fig:electrode_discretization}
+\end{figure}
+
+$P$ is the centre volume, $W$ and $E$ are the bounding volumes west and east of the centre volume, respectively. The diffusion equation in Equation~(\ref{eq:fick}) is discretised using the FVM method. 
+Because there are no internal sources in the particle, we can consider the change of concentration to be based on the difference of flux going in and out of the volume $P$.
+
+\begin{equation}\label{eq:fvm_particle}
+    \frac{d\ c_k^P}{dt} = \frac{N_e - N_w}{V_P}
+\end{equation}
+
+Where $V_P$ is the volume of $P$, and $N_w$, $N_e$ are the flux at the west and east boundary.
+
+\begin{equation}
+    N_w = A_w D_k^w \sigma_s^w \frac{c_k^P - c_k^W}{\Delta r}
+\end{equation}
+
+\begin{equation}
+    N_e = A_e D_k^e \sigma_s^e \frac{c_k^E - c_k^P}{\Delta r}
+\end{equation}
+
+$A_r$ represents the boundary area at $r\in{e,w}$. 
+At the centre of the particle ($r=0$), we apply a symmetry boundary condition which states that there is no flux of lithium across the centre. This can easily be implemented by setting $N_w=0$. Resulting in
+
+\begin{equation}
+    \frac{d c_k^1}{dt} = \frac{N_e}{V_1}
+\end{equation}
+
+Where $1$ denotes the first node in the discretisation mesh.
+At the surface of the particle ($r=R_k$), we apply a flux boundary condition which relates the flux of lithium into the particle to the concentration gradient at the surface. This is implemented by setting the east flux in the last node.
+
+\begin{equation}
+    N_e^{N} = -\frac{A_e}{F}J_k
+\end{equation}
+
+Resulting in
+
+\begin{equation}
+    \frac{dc_k^{N}}{dt} = \frac{(-J_kA_e/F - N_w)}{V_{N}}
+\end{equation}
+
+Where $N$ represents the last node in the discretisation mesh.
+
+\subsubsection{Electrolyte concentration}
+To obtain the discrete electrolyte concentration, we discretise the electrolyte diffusion in Equation~(\ref{eq:electrolyte}). 
+The battery cell is divided into three regions: the negative electrode, the separator, and the positive electrode, as shown in Figure~\ref{fig:cell_model}. Each region is further divided into segments of width $\Delta x$. The concentration in each segment is represented by a single value located at the centre of the segment. The discretisation points are shown in Figure \ref{fig:electrolyte_discretization}.
+% Figure of three discretization points
+\begin{figure}
+    \centering
+    \begin{tikzpicture}
+        % draw west region
+        \draw[] (0,0) rectangle (2,2) node[midway] {W};
+        % draw middle region
+        \draw[fill=gray!20] (2,0) rectangle (4,2) node[midway] {P};
+        % draw east region
+        \draw[] (4,0) rectangle (6,2) node[midway] {E};
+        % Draw the regions
+        \draw[->] (-1,0) -- (7,0) node[right] {$x$};
+        
+        % west internal node
+        \node at (2, -0.3) {$x_w$};
+        % east internal node
+        \node at (4, -0.3) {$x_e$};
+        % center node
+        \node at (3, -0.3) {$x$};
+
+        % Delta x
+        \draw[<->] (2, -0.5) -- (4, -0.5) node[midway, below] {$\Delta x$};
+        % Delta x left
+        \draw[<->] (1, -1) -- (3, -1) node[midway, below] {$\Delta x_w$};
+        % Delta x right
+        \draw[<->] (3, -1) -- (5, -1) node[midway, below] {$\Delta x_e$};
+
+    \end{tikzpicture}
+    \caption{Discretisation points in the battery cell regions}
+    \label{fig:electrolyte_discretization}
+\end{figure}
+The porosity $\epsilon(x,t)$ and concentration $c(x,t)$ are solved together.
+The method is similar to Equation~(\ref{eq:fvm_particle}), but since the area throughout $x$ stays constant, we can cancel the area and volume terms, leaving only $\Delta x$.
+
+\begin{equation}
+    \frac{d (\epsilon_k c_e)}{dt} = \frac{N_e - N_w}{\Delta x} + J_{src}/F
+\end{equation}
+
+\begin{equation}
+    N_w = D_e^w \mathcal{B}^w \frac{c_e^P - c_e^W}{\Delta x_w} + \frac{t^+}{F}i_e(x_w)
+\end{equation}
+
+\begin{equation}
+    N_e = D_e^e \mathcal{B}^e \frac{c_e^E - c_e^P}{\Delta x_e} + \frac{t^+}{F}i_e(x_e)
+\end{equation}
+
+The effective diffusion coefficients at the boundaries are calculated using harmonic averaging. In the code, the harmonic averages for $D_e$ and $\mathcal{B}$ are calculated together.
+
+\begin{equation}
+    (D_{e}\mathcal{B})^e = \frac{\Delta x + \Delta x_e}{\Delta x/(D_{e}\mathcal{B})^P + \Delta x_e*/(D_{e}\mathcal{B})^E}
+\end{equation}
+
+\begin{equation}
+    (D_{e}\mathcal{B})^w = \frac{\Delta x + \Delta x_w}{\Delta x/(D_{e}\mathcal{B})^P + \Delta x_w*/(D_{e}\mathcal{B})^W}
+\end{equation}
+
+Here, the distances $\Delta x_w$ and $\Delta x_e$ are as shown in Figure~\ref{fig:electrolyte_discretization}.
+
+At the boundaries of the battery cell, we apply no-flux boundary conditions. This is implemented by setting the concentration gradient at the boundaries to zero:
+
+\begin{equation}
+    N_w^1 = 0 \quad , \quad N_e^{N_x} = 0
+\end{equation}
+
+Now, the electrolyte concentration can be calculated using
+
+\begin{equation}
+    c_e(x) = (c_e\epsilon(x))/\epsilon_k
+\end{equation}
+
+The porosity $\epsilon_k$ is dependent on the degradation mechanisms as described in section~\ref{sec:degradation_mechanisms}.
+
+\section{Degradation Mechanisms}\label{sec:degradation_mechanisms}
+In this model, four anode and two cathode degradation mechanisms are included. The mechanisms are shown in Figure~\ref{fig:cell_model}. The degradation mechanisms are taken from \cite{OKaneEtAl2022,MovahediEtAl2024,Marquis, YangEtAl2017}.
+
+\subsection{SEI}
+The Solid Electrolyte Interphase (SEI) layer is one of the biggest contributors to the ageing of batteries. The SEI is a layer that grows on the graphite anode because the potential is outside of the stable window of the electrolyte solvents. The solvents react with lithium at the anode surface and form a layer at the boundary of the particle. The SEI exhibits Electrolyte characteristics as it is capable of conducting ions, but it stops the transport of electrons \cite{Warnecke2017,ShimStriebel2003}. There are multiple ways to model the SEI formation in a physics-based model. One theory is to assume the SEI growth is limited by the reaction at the particle boundary. With this theory, we assume that the solvent particles can percolate through the electrolyte fast enough to supply the reaction. 
+
+\begin{equation}
+    j_{sei} = -j_0 \exp(-\alpha_{sei} \frac{F}{RT} * \eta_{sei})
+\end{equation}
+
+Another theory is that the diffusion of solvent through the SEI layer is the main limiting factor \cite{OKaneEtAl2022}. 
+
+\begin{equation}
+    j_{sei} = -D_{sol} c_{sol} \frac{F}{L_{sei}}
+\end{equation}
+
+One downside of the diffusion-limited model is that we lose direct dependency on the surface potential and thus the state of charge. In \cite{YangEtAl2017}, the authors propose a hybrid solution that depends on the reaction and the diffusion.
+
+\begin{eqnarray}
+    \frac{\partial c_{sei}}{\partial t} = -\frac{a_n j_{sei}}{F z} \\
+    j_{sei} = D_{ec}\frac{c_{ec} - c_{ec}^0}{L_{sei}}\\
+    j_{sei} = -Fk_{sei} c_{ec} \exp(\frac{-\alpha_{sei}F}{RT}\eta_{sei}) k_{arr}
+\end{eqnarray}
+
+Here, $c_{ec}$ represents the concentration of the solvent Ethylene carbonate (EC) in the SEI layer. $c_{sei}$ is the concentration of SEI, $L_{sei}$ is the thickness of the SEI layer, calculated using
+
+\begin{equation}
+    L_{sei} = c_{sei} \frac{\bar{V}}{a_n}
+\end{equation}
+
+where $V$ is the volume of the SEI, $a_n$ is the active material volume to surface ratio. 
+
+\begin{equation}\label{eq:a_k}
+    a_k = \frac{3\epsilon_k}{R_k} \quad k \in p,n
+\end{equation}
+
+$k_{sei}$ is the reaction rate constant, $\alpha_{sei}$ is the charge transfer coefficient, and $\eta_{sei}$ is the SEI overpotential. 
+
+\begin{equation}
+    \eta_{sei} = \phi_n - \phi_e + \phi_{sei} - U_{sei}
+\end{equation}
+
+$\phi_n$ and $\phi_e$ are the potential in the solid electrode and the electrolyte respectively. $\phi_{sei}$ is the SEI potential determined by the thickness of the SEI, applied current $i_{app}$, and the SEI layer resistivity $R_{sei}$.
+
+\begin{equation}
+    \phi_{sei} = -\frac{i_{app}}{L_n}L_{sei}R_{sei}
+\end{equation}
+
+The SEI reaction is assumed to have Arrhenius dependency on temperature.
+
+\begin{equation}
+    k_{arr} = \exp \left(\frac{E_{sei}}{R} (\frac{1}{T_{ref}} - \frac{1}{T})\right)
+\end{equation}
+
+The model from \cite{YangEtAl2017} is chosen because it has a better dependency on battery SoC. To calculate the Loss of Lithium inventory due to SEI formation, we can use the SEI layer concentration.
+
+\begin{equation}\label{eq:lli_sei}
+    LLI_{sei} = (c_{sei}-c_{sei,0})\cdot  V\cdot z
+\end{equation}
+
+Where $c_{sei,0}$ is the initial SEI concentration, $z$ is the ratio of Lithium moles to SEI moles, and $V$ is the electrode volume. The volume is calculated by the electrode thickness $L_k$ and current collector area $A_{cc}$ as $V=A \cdot L_k$.
+
+\subsection{Lithium Plating}
+In ideal conditions, all lithium ions are intercalated into the graphite structure at the anode. However, when the amount of Li+ ions arriving at the surface becomes too large, the lithium starts plating on the outside in the form of lithium metal \cite{Warnecke2017}. When the amount of lithium ions at the surface is very high, for instance when the SoC is very high or when the diffusion of the lithium in the graphite is slower than the lithium ions are arriving, the potential at the particle is 0V. This causes the Li ions to prefer to deposit on the anode surface instead of intercalate into the graphite \cite{Warnecke2017,LinEtAl2021}. Fast charging and High SoC are therefore a large influence on lithium plating. Because the diffusion-rate of lithium inside the graphite is a function of temperature, the temperature is also a main driver \cite{LinEtAl2021}. 
+The created lithium metal deposits on the anode surface can be reversible or irreversible \cite{LinEtAl2021}. The reversible lithium is in contact with the surface of the anode and can re-intercalate into the anode by a change transfer reaction \cite{LinEtAl2021}. This process is called lithium stripping. The process of lithium stripping takes place in the discharge- or resting period after the lithium plating has occurred \cite{LinEtAl2021}. Irreversible Lithium plating can exist in two forms. Firstly, the newly formed lithium layer can react with the Electrolyte to grow a secondary SEI layer. Like with the formation of the primary SEI layer, the creation causes Loss of Lithium Inventory. The second form of irreversible plating is a film of "dead" Lithium that is electrically isolated from the anode. Dead lithium will block the pathway for active lithium transport and can therefore lengthen the path for lithium ions. This reduces the active area of the anode and results in Increase of Resistance.
+The implemented model is taken from \cite{OKaneEtAl2022} and implements lithium plating, striping, and dead lithium. 
+The concentration of plated lithium and dead lithium can be calculated using Equations~(\ref{eq:plated_li}) and (\ref{eq:dead_li}). 
+
+\begin{equation}\label{eq:plated_li}
+    \frac{\partial c_{plated}}{\partial t} = a_n N_{plating} - \gamma c_{plated}
+\end{equation}
+\begin{equation}\label{eq:dead_li}
+    \frac{\partial c_{dead}}{\partial t} = \gamma c_{plated}
+\end{equation}
+
+Here we assume that a portion of the plated lithium is converted into dead lithium, determined by the coupling parameter $\gamma$. 
+
+\begin{equation}
+    \gamma = \gamma_0 \frac{L_{sei,0}}{L_{sei}}
+\end{equation}
+
+Where $\gamma$ is dependent on the SEI thickness $L_{sei}$.
+$N_{plating}$ is the effective lithium plating flux minus the flux from lithium stripping. The plating flux is calculated using the Butler-Volmer equation and is dependent on the plated lithium concentration $c_{plated}$ and electrolyte concentration $c_e$. 
+
+\begin{equation}
+\begin{split}
+    N_{plating} = k_{plating}\left( c_e \exp \left(-\frac{F\alpha_{plating}}{RT}\eta_{plating}\right)\right\\
+    \left - c_{plated} \exp \left(\frac{F(1-\alpha_{plating})}{RT}\eta_{stripping}\right)\right)
+\end{split}
+\end{equation}
+
+The amount of lithium plating and stripping depends on the SEI layer overpotential through $\eta_{stripping}$.
+
+\begin{equation}
+    \eta_{stripping} = \phi_n - \phi_e + \phi_{sei}
+\end{equation}
+
+The the overpotential for plating is the opposite of stripping $\eta_{plating} = - \eta_{stripping}$ \cite{OKaneEtAl2022}.
+The layer thickness of the plated lithium can be calculated as
+
+\begin{eqnarray}\label{eq:plating}
+    L_{dead}=c_{dead}\frac{V}{a_n} \quad , \quad 
+    L_{Li}=c_{Li}\frac{V}{a_n}
+\end{eqnarray}
+
+The LLI due to lithium plating can be calculated in two parts.
+
+\begin{equation}
+    LLI_{plating} = c_{Li} \cdot V \quad , \quad LLI_{dead} = c_{dead} \cdot V
+\end{equation}
+
+Where $V$ is again the volume of the electrode calculated by $V=L_k\cdot A_{cc}$. Since the plated lithium can be stripped back we consider only the $LLI_{dead}$ in battery degradation calculations.
+
+\subsection{Particle Cracking}
+When the battery charges, lithium ions are intercallated into the anode particles and de-intercallated from the cathode particles. This causes the anode particles to swell and the cathode particles to shrink. When discharging, the opposite happens. The cracking of the electrode is caused by the uneven stressing during this expansion and contraction \cite{AiEtAl2022}. During intercalation, the surface layer of the particle is compressed while the internal structure is stretched to "make room" for the Li ions \cite{AiEtAl2022}. During lithium extraction the opposite is happening. The cracking leads to two effects. Firstly, loss of contact between the particles, causing the Loss of Active Material (LAM). And secondly, when a new crack is formed a new SEI layer will grow causing more Loss of Lithium Inventory (LLI). A stress-based cracking model from \cite{OKaneEtAl2022} is used.
+The tensile and radial stress in the spherical particle can be modelled using Equation~(\ref{eq:sigma_t}) and (\ref{eq:sigma_r}).
+
+\begin{equation}\label{eq:sigma_t}
+\sigma_t = \frac{\Omega E}{(1-\nu)}[2c_{avg}(R_i)+c_{avg}(r) - \bar{c}/3]
+\end{equation}
+
+\begin{equation}\label{eq:sigma_r}
+\sigma_r = \frac{2\Omega E}{(1-\nu)}[c_{avg}(R_i) - c_{avg}(r)]
+\end{equation}
+
+The length of the crack in the particle can be calculated using equation~(\ref{eq:l_crack}). Where the crack length is only dependent on the tensile stress and only grows when the particle is expanding.
+
+\begin{equation}\label{eq:l_crack}
+    \frac{d l_{cr}}{dt} = \frac{k_{cr}}{t_0}\left(\sigma_t b_{cr} \sqrt{\pi l_{cr}}\right)^{m_{cr}} \quad \sigma_t > 0\\
+\end{equation}
+
+Now the area of the newly formed crack surface can be calculated as
+
+\begin{equation}
+    a_{cr} = a_n r_{cr} l_{cr} \rho_{cr} w_{cr}
+\end{equation}
+
+This area can be used directly in the SEI model to compute the SEI formation on the new crack surface. Cracking is calculated for both the cathode and anode particles but SEI formation is only calculated at the anode particle.
+The capacity loss due to LAM is calculated in the next paragraph and the LLI due to the SEI formation on the crack surface can be calculated using Equation~(\ref{eq:lli_sei}).
+
+\subsection{Loss of Active Material}
+As mentioned before, the expansion and contraction of the particles causes some active material to break off the electrode particles. This is modelled by reducing the electrode porosity.
+
+\begin{equation}\label{eq:eps_cr}
+    \frac{\partial \epsilon_a}{\partial t} = -\frac{\beta}{t_0}\left(\frac{\sigma_{h}}{\sigma_c}\right)^{m_2} \quad \sigma_{h} > 0
+\end{equation}
+
+By reducing the electrode porosity, the active material volume to surface ratio is also reduced through Equation~(\ref{eq:a_k}). The hydrostatic stress $\sigma_h$ is calculated from the radial and tensile stress by
+
+\begin{equation}
+     \sigma_h = (\sigma_r + 2\sigma_t)/3
+\end{equation}
+
+This model is used for both the cathode and anode particles.
+
+The LAM has two effects on the battery state of health. First of all, since we lose active material, the electrode capacity will decrease. This can be calculated using the electrode porosity change.
+
+\begin{equation}\label{eq:c_lam}
+    C_k = \epsilon_a \cdot c_{max}  \frac{ F}{3600} V
+\end{equation}
+
+Where $C_k$ is the electrode capacity, $c_max$ is the maximum lithium concentration in the electrode, and $\epsilon_a$ is the electrode porosity.
+Apart from the electrode capacity loss, the LAM contributes to LLI because lithium gets trapped in the detached electrode material. The amount of lithium lost depends on the lithiation state of the electrode at the moment the particles break off \cite{MovahediEtAl2024}.
+
+\begin{equation}\label{eq:lli_lam}
+    \frac{d LLI_{LAM}}{dt} = -c_k V \frac{\partial \epsilon_a}{\partial t}
+\end{equation}
+
+Where $c_k$ is the average lithium concentration in the particle and $V$ is the electrode volume.
+
+\subsection{Cathode Dissolution}
+The dissolution of TM materials together with the deposition of these materials on the anode side is considered an important process in the ageing of batteries. Especially in Manganese rich battery compositions like LMO, NMC, or NMCA the degradation due to TM dissolution has a big influence \cite{HanEtAl2019}. The dissolution of transition metals is modelled using 
+
+\begin{equation}
+    j_{diss} = -i_0 \exp \left(\frac{F}{RT}\eta_{diss}\right)
+\end{equation}
+with
+
+\begin{equation}
+    \eta_{diss} = \phi_s - \phi_e - U_{diss}
+\end{equation}
+
+Now, the dissolution current density $j_{diss}$ can be added to the change in cathode porosity.
+
+\begin{equation}
+        \frac{\partial \epsilon_a}{\partial t} = j_{crack} + j_{LAM}
+\end{equation}
+
+where $j_{LAM}$ represents the outcome from Equation~(\ref{eq:eps_cr}).
+The loss of capacity in the electrode can be calculated using Equation~(\ref{eq:c_lam}). 
+
+\section{ModelingToolkit implementation}
+The model equations are implemented in ModelingToolkit.jl using modular components. Each components has parameters, state variables and equations. The components can be connected to each other using connectors. An overview of the components and their interactions are shown in Figure~\ref{fig:model_interaction}.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\linewidth]{Model interaction.pdf}
+    \caption{Model interaction diagram}
+    \label{fig:model_interaction}
+\end{figure}
+
+Different parameter sets can be loaded to allow modelling of different battery chemistries or modelling with different degradation/dynamic models. Up until this writing, only the parameter set from O'Kane et al. \cite{OKaneEtAl2022} is implemented. This parameter set expands the work from Chen et al. \cite{ChenEtAl2020}.
+
+Because the model is defined using the ModelingToolkit platform, it is possible to use any solver available in DifferentialEquations.jl.
+
+\section{Parameter Estimation}\label{sec:parameter_estimation}
+To obtain accurate degradation predictions, the model has to be calibrated against measured cell data. Because the model is defined in ModelingToolkit, the parameter estimation can be set up directly with the tools of the SciML ecosystem, without rewriting the model. The estimation is done in two consecutive steps. First, the parameters of the SEI and cathode dissolution models are fitted to calendar ageing data. These parameters are then kept fixed while the plating, cracking and LAM parameters are fitted to cyclic ageing data.
+
+\subsection{Optimisation set-up}
+Both datasets used in this work were measured on LG M50T 21700 cells, for which the parameter set of \citeauthor{OKaneEtAl2022} \cite{OKaneEtAl2022} is available. This parameter set is used as the starting point and provides the default values for all parameters that are not tuned.
+
+The model is wrapped in a test circuit consisting of a current source and a ground. The operating conditions of an experiment, i.e. the applied current, the ambient temperature and the SoC window, are included as constant state variables. The cycling protocol is implemented with continuous events in ModelingToolkit: when the cell reaches a voltage limit (2.5\,V or 4.2\,V) or a bound of its SoC window, the event changes the applied current. Each simulation starts with a full discharge, after which the protocol of the experiment begins.
+
+All experiments at one temperature are combined into a single \texttt{EnsembleProblem}, where each trajectory represents one experiment. The trajectories differ only in their initial state, which holds the operating conditions, so the parameter object remains available to the optimiser. Using \texttt{subset\_tunables}, the tunable parameters of the compiled system are restricted to the parameters that are fitted. For each candidate parameter vector, these tunable values are replaced in the parameter object using SciMLStructures.jl, and the ensemble is solved with the stiff solver \texttt{QNDF} from OrdinaryDiffEq.jl, saving the solution once per day. The loss function is built using DiffEqParamEstim.jl. A simulation that fails to complete adds an infinite value to the loss, so that the optimiser rejects the corresponding parameter set.
+
+The parameters are optimised with the Particle Swarm Optimisation (PSO) algorithm from Metaheuristics.jl \cite{metaheuristics2022}, using a swarm size of 15, weight factors of $C_1=C_2=2.0$, an inertia of $\omega = 0.8$, and 50 iterations. The default values from \cite{OKaneEtAl2022} are included in the initial swarm. The search is restricted to the bounds given in Table~\ref{tab:tuned_parameters}. The parameters are tuned for each temperature individually.
+
+\subsection{Calendar ageing}
+For the calendar ageing, the dataset of \citeauthor{KuzhiyilEtAl2025} \cite{KuzhiyilEtAl2025} is used. This dataset contains the capacity of LG M50T cells stored at different temperatures and SoCs, measured during periodic reference performance tests. For the fitting, we use the storage experiments at $T=0$\,\textdegree C, 25\,\textdegree C and 45\,\textdegree C, each at an SoC of 30\,\%, 50\,\% and 80\,\%. In the simulation, the cell is first discharged to 2.5\,V, then charged at 0.3\,C to the storage SoC, after which it rests for 365 days.
+
+The two mechanisms that contribute to calendar ageing in the model are SEI formation and cathode dissolution. Therefore, the following parameters are tuned based on the calendar ageing experiments: $\alpha_{sei}$, $k_{sei}$, $D_{ec}$, $i_0$, and $U_{diss}$. The values for the SEI model ($k_{sei}$, $\alpha_{sei}$, $D_{ec}$) are also used in the model for SEI growth on the crack surfaces. The loss function is the sum of the squared capacity error over the three storage SoCs and all measurement days $t_j$ within the first year:
+
+\begin{equation}
+    \mathcal{L}_{cal} = \sum_{s \in \{30,50,80\}} \sum_{j} \left( Q^{sim}_s(t_j) - Q^{exp}_s(t_j) \right)^2
+\end{equation}
+
+where $Q_s$ is the cell capacity in A\,h of the cell stored at SoC $s$. The final loss is $2.47\times10^{-2}$, $1.21\times10^{-2}$ and $2.49\times10^{-2}$\,A$^2$\,h$^2$ at 0, 25 and 45\,\textdegree C, respectively. The resulting parameter values are listed in Table~\ref{tab:tuned_parameters}. Several of the tuned values end at a bound of the search space: $\alpha_{sei}$ at 0\,\textdegree C, and $i_0$ and $U_{diss}$ at all temperatures. The simulated calendar ageing is shown in the left column of Figures~\ref{fig:results_10}--\ref{fig:results_40} and discussed in Section~\ref{sec:results}.
+
+\subsection{Cyclic ageing}
+For the cyclic ageing, the dataset of \citeauthor{KirkaldyEtAl2024} \cite{KirkaldyEtAl2024} is used. In this dataset, LG M50T cells are cycled at 10\,\textdegree C, 25\,\textdegree C and 40\,\textdegree C in different SoC windows, with a charge rate of 0.3\,C and a discharge rate of 1\,C. Besides the cell capacity, the dataset reports the degradation modes $\text{LAM}_p$, $\text{LAM}_n$ and LLI, obtained from the reference performance tests. We use Experiment 1 (0--30\,\% SoC), Experiment 2 (70--85\,\% SoC) and Experiment 3 (85--100\,\% SoC), and simulate the first 150 days of cycling.
+
+The calendar parameters are kept at their tuned values, where the parameter sets fitted at 0, 25 and 45\,\textdegree C are used for the cyclic simulations at 10, 25 and 40\,\textdegree C, respectively. The tuned parameters are the plating parameters ($k_{plating}$, $\alpha_{plating}$, $\gamma_0$), the cracking parameters of the negative electrode ($k_{cr}$, $m_{cr}$, $b_{cr}$), and the LAM parameters of both electrodes ($\beta_{LAM}$, $m_{LAM}$). Fitting only the capacity would not separate these mechanisms, since they all contribute to the capacity loss. Therefore, the loss function is the mean squared error of the three degradation modes, expressed in A\,h:
+
+\begin{equation}
+\begin{split}
+    \mathcal{L}_{cyc} = \frac{1}{N} \sum_{e} \sum_{j} \Big[ & \left(\text{LAM}^{sim}_{p,e} - \text{LAM}^{exp}_{p,e}\right)^2 \\
+    & + \left(\text{LAM}^{sim}_{n,e} - \text{LAM}^{exp}_{n,e}\right)^2 \\
+    & + \left(\text{LLI}^{sim}_{e} - \text{LLI}^{exp}_{e}\right)^2 \Big]
+\end{split}
+\end{equation}
+
+where $e$ denotes the experiment, all quantities are evaluated at the measurement days $t_j$, and $N$ is the total number of data points. Only Experiments 2 and 3 are included in the fit, using the nominal chamber temperatures. Experiment 1 is not used for fitting and serves as an out-of-sample comparison.
+
+With the PSO settings described above, the optimisation at 10\,\textdegree C and 25\,\textdegree C converged to the lower bounds for most parameters, which effectively disables the plating, cracking and LAM mechanisms. At 40\,\textdegree C, the PSO result is used, except for the plating parameters $k_{plating}$ and $\gamma_0$, which also converged to their lower bound and were reset to their default values. The parameter sets at 10\,\textdegree C and 25\,\textdegree C were refined manually, starting from the default values, such that all mechanisms remain active and the simulated degradation modes follow the measured trends. The final values are listed in Table~\ref{tab:tuned_parameters}. The cyclic parameter optimisation clearly needs more work before it can be used without manual refinement.
+
+\begin{table*}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Default and tuned parameters of the degradation models. The calendar parameters are tuned at 0, 25 and 45\,\textdegree C, the cyclic parameters at 10, 25 and 40\,\textdegree C. Values marked with $^\dagger$ lie on a bound of the search space. The cyclic values at 10 and 25\,\textdegree C were refined manually.}
+\label{tab:tuned_parameters}
+\begin{tabular}{lllllccc}
+\hline
+\textbf{Parameter} & \textbf{Short description} & \textbf{Unit} & \textbf{Default} \cite{OKaneEtAl2022} & \textbf{Bounds} & \multicolumn{3}{c}{\textbf{Tuned}}\\
+\hline
+\multicolumn{5}{l}{\textit{Calendar ageing}} & 0\,\textdegree C & 25\,\textdegree C & 45\,\textdegree C\\
+$\alpha_{sei}$ & SEI charge-transfer symmetry factor & -- & $0.5$ & $[0.2,\ 0.8]$ & $0.200^\dagger$ & $0.385$ & $0.765$ \\
+$k_{sei}$ & SEI reaction rate constant & $\mathrm{m\,s^{-1}}$ & $1.0\times10^{-16}$ & $[10^{-18},\ 10^{-14}]$ & $2.14\times10^{-15}$ & $4.55\times10^{-16}$ & $6.14\times10^{-15}$ \\
+$D_{ec}$ & EC diffusivity through the SEI & $\mathrm{m^2\,s^{-1}}$ & $1.0\times10^{-21}$ & $[10^{-24},\ 10^{-20}]$ & $7.27\times10^{-21}$ & $2.93\times10^{-22}$ & $3.10\times10^{-22}$ \\
+$i_0$ & Cathode dissolution exchange current & $\mathrm{A\,m^{-2}}$ & $1.0\times10^{-6}$ & $[10^{-6},\ 10^{-2}]$ & $7.63\times10^{-3}$ & $1.0\times10^{-6\,\dagger}$ & $1.0\times10^{-6\,\dagger}$ \\
+$U_{diss}$ & Cathode dissolution equilibrium potential & $\mathrm{V}$ & $4.0$ & $[3.5,\ 4.5]$ & $4.5^\dagger$ & $3.5^\dagger$ & $3.5^\dagger$ \\
+\hline
+\multicolumn{5}{l}{\textit{Cyclic ageing}} & 10\,\textdegree C & 25\,\textdegree C & 40\,\textdegree C\\
+$k_{plating}$ & Plating reaction rate constant & $\mathrm{m\,s^{-1}}$ & $1.0\times10^{-10}$ & $[10^{-12},\ 10^{-6}]$ & $1.0\times10^{-10}$ & $1.0\times10^{-10}$ & $1.0\times10^{-10}$ \\
+$\alpha_{plating}$ & Plating charge-transfer symmetry factor & -- & $0.65$ & $[0.3,\ 0.7]$ & $0.70^\dagger$ & $0.70^\dagger$ & $0.579$ \\
+$\gamma_0$ & Dead lithium coupling factor & -- & $1.0\times10^{-7}$ & $[10^{-9},\ 10^{-3}]$ & $1.0\times10^{-7}$ & $1.0\times10^{-7}$ & $1.0\times10^{-7}$ \\
+$k_{cr}$ & Particle cracking rate constant & $\mathrm{m\,s^{-1}}$ & $3.9\times10^{-20}$ & $[10^{-23},\ 10^{-17}]$ & $1.0\times10^{-20}$ & $1.0\times10^{-20}$ & $1.0\times10^{-23\,\dagger}$ \\
+$m_{cr}$ & Paris' law exponent & -- & $2.2$ & $[1.5,\ 3.0]$ & $2.2$ & $2.2$ & $3.0^\dagger$ \\
+$b_{cr}$ & Paris' law constant & -- & $1.12$ & $[1.0,\ 1.5]$ & $1.12$ & $1.12$ & $1.305$ \\
+$\beta_{LAM,n}$ & Negative electrode LAM constant & $\mathrm{s^{-1}}$ & $1.47\times10^{-7}$ & $[10^{-10},\ 10^{-4}]$ & $6.78\times10^{-7}$ & $2.78\times10^{-7}$ & $2.43\times10^{-7}$ \\
+$m_{LAM,n}$ & Negative electrode LAM exponent & -- & $1.02$ & $[1.0,\ 3.0]$ & $2.0$ & $1.0^\dagger$ & $1.0^\dagger$ \\
+$\beta_{LAM,p}$ & Positive electrode LAM constant & $\mathrm{s^{-1}}$ & $3.43\times10^{-7}$ & $[10^{-10},\ 10^{-4}]$ & $2.78\times10^{-7}$ & $1.78\times10^{-7}$ & $1.68\times10^{-7}$ \\
+$m_{LAM,p}$ & Positive electrode LAM exponent & -- & $1.02$ & $[1.0,\ 3.0]$ & $1.5$ & $1.05$ & $1.05$ \\
+\hline
+\end{tabular}
+\end{table*}
+
+\section{Results}\label{sec:results}
+In this section, the tuned model is compared with the experimental data at each temperature, and with simulations using two parameter sets from the literature.
+
+\subsection{Calendar and cyclic ageing at 10, 25 and 40\,\textdegree C}
+Figures~\ref{fig:results_10}, \ref{fig:results_25} and \ref{fig:results_40} show the simulated degradation with the tuned parameters. The left column shows the calendar ageing over one year of storage. The other three columns show Experiments 1 to 3 of the cyclic ageing dataset, with the simulated capacity loss divided into the contributions of the individual mechanisms in the top row, and the measured and simulated degradation modes in the bottom row.
+
+\begin{figure*}
+    \centering
+    \includegraphics[width=\textwidth]{results_temp_10_combined.pdf}
+    \caption{Simulated degradation with the tuned parameters at low temperature. Left column: calendar ageing at 0\,\textdegree C for 30, 50 and 80\,\% SoC, with capacity loss (top) and $\text{LAM}_n$ (bottom); lines are simulations and markers are measurements from \cite{KuzhiyilEtAl2025}. Other columns: cyclic ageing at 10\,\textdegree C for Experiment 1 (0--30\,\% SoC), Experiment 2 (70--85\,\% SoC) and Experiment 3 (85--100\,\% SoC) from \cite{KirkaldyEtAl2024}. Top: simulated capacity loss per degradation mechanism (stacked) and measured capacity loss (markers). Bottom: simulated (lines) and measured (markers) $\text{LAM}_p$, $\text{LAM}_n$ and LLI.}
+    \label{fig:results_10}
+\end{figure*}
+
+\begin{figure*}
+    \centering
+    \includegraphics[width=\textwidth]{results_temp_25_combined.pdf}
+    \caption{Simulated degradation with the tuned parameters at 25\,\textdegree C, for both calendar and cyclic ageing. The layout is the same as in Figure~\ref{fig:results_10}.}
+    \label{fig:results_25}
+\end{figure*}
+
+\begin{figure*}
+    \centering
+    \includegraphics[width=\textwidth]{results_temp_40_combined.pdf}
+    \caption{Simulated degradation with the tuned parameters at high temperature: calendar ageing at 45\,\textdegree C and cyclic ageing at 40\,\textdegree C. The layout is the same as in Figure~\ref{fig:results_10}.}
+    \label{fig:results_40}
+\end{figure*}
+
+\paragraph{Calendar ageing}
+At 0\,\textdegree C, the model reproduces the measured capacity loss and its dependence on the storage SoC, with a capacity loss after one year of approximately 2.5\,\%, 3.5\,\% and 4.7\,\% at 30\,\%, 50\,\% and 80\,\% SoC, respectively. At 25\,\textdegree C and 45\,\textdegree C, the simulated capacity loss follows the measured square-root shape in time, but the difference between the storage SoCs is smaller than measured. At 45\,\textdegree C, the three simulated curves nearly coincide at approximately 8\,\% after one year, whereas the measured capacity loss ranges from 6\,\% at 30\,\% SoC to 9\,\% at 80\,\% SoC. As a result, the capacity loss at low SoC is overestimated and the capacity loss at high SoC is underestimated.
+
+\paragraph{Cyclic ageing}
+For Experiment 3 (85--100\,\% SoC), the simulated capacity loss after 150 days is close to the measurement at 10\,\textdegree C (approximately 11\,\% for both) and is overestimated by approximately 2\,\% and 3\,\% at 25\,\textdegree C and 40\,\textdegree C, respectively. At 25\,\textdegree C, the simulated $\text{LAM}_p$ and $\text{LAM}_n$ follow the measured values, while the LLI is slightly overestimated. For Experiment 2 (70--85\,\% SoC), the simulated capacity loss agrees with the measurements during the first 50 days, but continues to increase faster than measured. After 150 days, the capacity loss is overestimated at all temperatures, from approximately 12\,\% simulated against 8\,\% measured at 10\,\textdegree C to 16\,\% against 7\,\% at 25\,\textdegree C. The bottom row shows that this is mainly caused by an overestimation of the LLI.
+
+Experiment 1 (0--30\,\% SoC), which was not used for fitting, is underestimated at all temperatures. The measured capacity loss after 150 days is approximately 13\,\% at 10\,\textdegree C and 20\,\% at 25\,\textdegree C and 40\,\textdegree C, whereas the model predicts 6--8\,\%. The measurements show a fast capacity loss during the first 30 days, driven by $\text{LAM}_n$ and LLI, which the model does not reproduce.
+
+The breakdown of the capacity loss shows that, in the high-SoC experiments, $\text{LAM}_n$ is the largest contributor, followed by $\text{LAM}_p$ and the SEI growth on crack surfaces. After 150 days, SEI growth on the original particle surface contributes approximately 1--1.5\,\% and SEI growth on crack surfaces approximately 2--3\,\% of capacity loss. The contribution of lithium plating is negligible in all experiments, including at 10\,\textdegree C.
+
+\subsection{Comparison with literature parameter sets}
+Figure~\ref{fig:compare_capacity} compares the capacity loss predicted by BatteryToolkit with the tuned parameters against PyBaMM \cite{Sulzer2021} simulations using the published parameter sets and degradation models of \citeauthor{OKaneEtAl2022} \cite{OKaneEtAl2022} and \citeauthor{BrosaPlanellaWidanage2023} \cite{BrosaPlanellaWidanage2023}, for the same cycling experiments.
+
+\begin{figure*}
+    \centering
+    \includegraphics[width=\textwidth]{compare_capacity.pdf}
+    \caption{Capacity loss of the cyclic ageing experiments of \cite{KirkaldyEtAl2024} (markers) compared with BatteryToolkit using the tuned parameters, and with PyBaMM simulations using the parameter sets of \citeauthor{OKaneEtAl2022} \cite{OKaneEtAl2022} and \citeauthor{BrosaPlanellaWidanage2023} \cite{BrosaPlanellaWidanage2023}. Rows: 10, 25 and 40\,\textdegree C; columns: Experiments 1 to 3.}
+    \label{fig:compare_capacity}
+\end{figure*}
+
+The two literature parameter sets show opposite behaviour. The parameter set of \citeauthor{OKaneEtAl2022} underestimates the capacity loss in all nine cases, by a factor of two to three in the high-SoC experiments. The parameter set of \citeauthor{BrosaPlanellaWidanage2023} gives the best prediction of Experiment 1, but overestimates the capacity loss of Experiments 2 and 3 by more than a factor of five. \colorbox{yellow}{Check: do these runs stop early?}
+
+The tuned BatteryToolkit model lies between the two literature sets for Experiments 2 and 3. It gives the closest prediction for Experiment 3 at 10\,\textdegree C and 25\,\textdegree C, and reproduces the approximately linear increase of the capacity loss over time. For Experiment 2 at 10\,\textdegree C and 40\,\textdegree C, it overestimates the capacity loss by a similar amount as the parameter set of \citeauthor{OKaneEtAl2022} underestimates it, while at 25\,\textdegree C the overestimation is larger. None of the three models captures the fast initial capacity loss of Experiment 1 at 25\,\textdegree C and 40\,\textdegree C.
+
+\subsection{Shortcomings}
+The results reveal several limitations of the current model and parameterisation:
+
+\begin{itemize}
+    \item The model predicts no $\text{LAM}_n$ during storage, because LAM is only driven by the stress during cycling. The measurements of \cite{KuzhiyilEtAl2025} show up to approximately 9\,\% $\text{LAM}_n$ after one year of storage, increasing with SoC and temperature. A calendar-driven LAM mechanism is therefore missing.
+    \item The SoC dependence of calendar ageing at 25\,\textdegree C and 45\,\textdegree C is underestimated. Several calendar parameters end on a bound of the search space, which indicates that the bounds or the model structure limit the fit.
+    \item The fast capacity loss at low SoC (Experiment 1) is not reproduced. Since this experiment was not used for fitting, this also shows that the tuned parameters do not extrapolate to SoC windows outside the fitted range.
+    \item The LLI in Experiment 2 is overestimated, leading to an overestimation of the capacity loss after the first 50 days.
+    \item The parameters are fitted separately for each temperature instead of using a temperature-dependent description, so the model cannot yet be used to interpolate between temperatures.
+    \item The optimisation of the cyclic parameters needs more work: at 10\,\textdegree C and 25\,\textdegree C the PSO converged to the bounds of the search space, and the final parameters were refined manually.
+\end{itemize}
+
+% Speed of the model
+
+\section{Conclusion}
+
+Future improvements planned
+
+\printcredits
+
+%% Loading bibliography style file
+%\bibliographystyle{model1-num-names}
+\bibliographystyle{cas-model2-names}
+
+% Loading bibliography database
+\bibliography{Koen}
+
+
+%\vskip3pt
+
+\bio{}
+Author biography without author photo.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+\endbio
+
+\bio{}
+Author biography with author photo.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+\endbio
+
+\bio{}
+Author biography with author photo.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+Author biography. Author biography. Author biography.
+\endbio
+
+\end{document}
