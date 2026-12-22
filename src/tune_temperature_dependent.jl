@@ -42,6 +42,19 @@
 #  the model cycles continuously at the same currents as the ageing sets
 #  (≈54 A·h/day), whereas "Days of degradation" also counts RPT and idle days.
 #
+#  SoC windows: the SPMe's `soc` is counted charge, d(soc)/dt = I / Q_NOM, as on the
+#  cycler. The Kirkaldy ageing sets move a fixed charge per cycle over the whole life
+#  (2.93 A·h for 0-30 %, 1.47 A·h for 70-85 % and 85-100 %, i.e. window × 4.89 A·h × 2),
+#  so the window is not rescaled with the ageing capacity. The counter is reset to 0
+#  whenever the cell reaches 2.5 V and to 1 at 4.2 V. A bound at 0 % or 100 % is the
+#  voltage limit itself (discharge until 2.5 V / charge until 4.2 V), so the counted
+#  bound is moved out of reach (see case_u0). A window with both bounds inside (70-85 %)
+#  never meets a voltage limit, and side reactions make the counter drift against the
+#  real lithiation; it is reset by a full discharge to 2.5 V every TDEP_REANCHOR_AH of
+#  throughput (≈ one ageing set, 753-760 A·h in the data). Calendar cells are charged by
+#  soc_max · Q_NOM from 2.5 V. Not modelled: the CV phase at 4.2 V (the model's 100 %
+#  is the end of the C/3 constant-current charge) and the cycling inside the RPTs.
+#
 #  Optimiser: CMA-ES (CMAEvolutionStrategy.jl) on the coefficients rescaled to
 #  the unit box. Each generation evaluates popsize × n_experiments simulations in
 #  parallel on Distributed workers (or threads if there are no workers).
@@ -62,7 +75,7 @@
 #      #SBATCH --job-name=tdep
 #      #SBATCH --ntasks=128              # = number of workers (simulations in parallel)
 #      #SBATCH --cpus-per-task=1
-#      #SBATCH --mem-per-cpu=6G          # MTK compilation needs a few GB per worker
+#      #SBATCH --mem-per-cpu=4G          # ≈ 2.5 GB per worker; the GC heap hint is set to 60 % of this
 #      #SBATCH --time=72:00:00
 #      cd $SLURM_SUBMIT_DIR
 #      export TDEP_MAXTIME_HOURS=70      # stop CMA-ES before the wall time runs out
@@ -102,10 +115,31 @@
 #      TDEP_MIN_SIM_MINUTES      ... but never before                        [5]
 #      TDEP_MAX_SIM_MINUTES      ... and always after                        [120]
 #      TDEP_WORKERS              local worker processes when not under SLURM [0]
-#      TDEP_WORKER_HEAP          --heap-size-hint per worker                 [5G]
+#      TDEP_WORKER_HEAP          --heap-size-hint per worker      [60 % of SLURM_MEM_PER_CPU, else 3G]
+#      TDEP_SOLVER               ODE solver: QNDF, FBDF, Rodas5P, Rodas4P    [QNDF]
+#      TDEP_JACOBIAN             "sparse" (ForwardDiff with sparsity pattern, KLU),
+#                                "dense" (ForwardDiff, dense LU) or "sparse_analytic"
+#                                (symbolic; NaN at zero stress when m_LAM < 1)  [sparse]
+#      TDEP_RELTOL / TDEP_ABSTOL solver tolerances                        [1e-5 / 1e-8]
+#                                (1e-3 gives errors of >10σ in Q and LAM_PE after 150 days
+#                                of the 70-85 % window; 1e-5 stays below 0.2σ)
+#      TDEP_EVENT_INTERP_POINTS  extra points per step checked for SoC/voltage events [0]
+#      TDEP_SAVE_EVENTS          also save the state at every cyclic event   [false]
+#                                (true is the old behaviour: ~50-350 MB per solution and a
+#                                ΔR biased by the points right at the current reversals)
+#      TDEP_CYCLIC_SAVE_HOURS    save interval of the cyclic solution        [1]
+#      TDEP_REANCHOR_AH          cyclic windows with both bounds inside (0, 1) get a full
+#                                discharge to 2.5 V after every this much throughput to reset
+#                                the counter, as the RPTs did (0 = never)   [757]
 #      TDEP_OUTPUT               output directory                            [output/tdep_<timestamp>]
 #      TDEP_SMOKE                tiny run to check the plumbing              [false]
 # =============================================================================
+
+# One BLAS/MKL thread per process: every worker runs its own simulation, and LinearSolve's
+# MKL LU ignores BLAS.set_num_threads. Must be set before MKL is first used.
+for v in ("MKL_NUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+    ENV[v] = get(ENV, v, "1")
+end
 
 using Distributed
 using Dates, Printf, Statistics, LinearAlgebra
@@ -130,7 +164,8 @@ const Q_CELL = 4.96               # A·h, model capacity used by the tuners
 const I_INITIAL = -5.0            # A, initial full discharge
 const I_CHARGE = 0.3 * 4.89       # A
 const I_DISCHARGE = 4.89          # A
-const T_FIRST_DISCHARGE = 3400.0  # s, SoC-window events are ignored before this
+const Q_NOM = 4.89                # A·h, capacity that SoC is counted in (Kirkaldy: A·h per cycle / (2 × window))
+const UNREACHABLE_AH = 1e12       # A·h, "never" for the throughput of the next counter reset
 
 # Polynomial temperature variable
 const T_REF_C = 25.0
@@ -165,6 +200,13 @@ envint(k, d) = parse(Int, get(ENV, k, string(d)))
 envfloat(k, d) = parse(Float64, get(ENV, k, string(d)))
 envbool(k, d) = lowercase(get(ENV, k, string(d))) in ("1", "true", "yes")
 
+"GC heap hint per worker: 60 % of the SLURM memory per CPU (MB), else 3 GB"
+function default_worker_heap()
+    mb = tryparse(Int, get(ENV, "SLURM_MEM_PER_CPU", ""))
+    mb === nothing && return "3G"
+    return string(round(Int, 0.6 * mb)) * "M"
+end
+
 function load_config()
     smoke = envbool("TDEP_SMOKE", false)
     overrides = Dict{String,Int}()
@@ -196,7 +238,15 @@ function load_config()
         min_sim_minutes = envfloat("TDEP_MIN_SIM_MINUTES", smoke ? 1.0 : 5.0),
         slow_factor = envfloat("TDEP_SLOW_FACTOR", 5.0),
         workers = envint("TDEP_WORKERS", 0),
-        worker_heap = envstr("TDEP_WORKER_HEAP", "5G"),
+        worker_heap = envstr("TDEP_WORKER_HEAP", default_worker_heap()),
+        solver = envstr("TDEP_SOLVER", "QNDF"),
+        jacobian = Symbol(envstr("TDEP_JACOBIAN", "sparse")),
+        reltol = envfloat("TDEP_RELTOL", 1e-5),
+        abstol = envfloat("TDEP_ABSTOL", 1e-8),
+        event_interp_points = envint("TDEP_EVENT_INTERP_POINTS", 0),
+        save_events = envbool("TDEP_SAVE_EVENTS", false),
+        cyclic_save_hours = envfloat("TDEP_CYCLIC_SAVE_HOURS", 1.0),
+        reanchor_ah = envfloat("TDEP_REANCHOR_AH", 757.0),
         output = envstr("TDEP_OUTPUT", joinpath(@__DIR__, "..", "output",
                         "tdep_" * Dates.format(now(), "yyyymmdd-HHMMSS"))),
         # smoke runs use only a subset of the experiments
@@ -208,36 +258,49 @@ end
 #  Model
 # =============================================================================
 
-# Imperative affects. Events at the voltage limits always act; the SoC-window
-# events are ignored during the initial full discharge.
-function tdep_charge_at_vmin!(mod, obs, ctx, integ)
+# Imperative affects. The voltage limits always act and reset the SPMe's SoC counter
+# (0 at 2.5 V, 1 at 4.2 V). The SoC-window events act only once the counter is
+# "armed", i.e. after the first full discharge to 2.5 V (and again after each reset
+# discharge), so they are ignored while the cell is being discharged to empty.
+function tdep_at_vmin!(mod, obs, ctx, integ)
     @set! mod.Iin = I_CHARGE
+    @set! mod.soc = 0.0
+    @set! mod.armed = 1.0
+    return mod
+end
+
+function tdep_at_vmax!(mod, obs, ctx, integ)
+    @set! mod.Iin = -I_DISCHARGE
+    @set! mod.soc = 1.0
     return mod
 end
 
 function tdep_charge_at_socmin!(mod, obs, ctx, integ)
-    if integ.t > T_FIRST_DISCHARGE
+    if obs.armed > 0.5
         @set! mod.Iin = I_CHARGE
     end
     return mod
 end
 
-function tdep_discharge_at_vmax!(mod, obs, ctx, integ)
-    @set! mod.Iin = -I_DISCHARGE
-    return mod
-end
-
 function tdep_discharge_at_socmax!(mod, obs, ctx, integ)
-    if integ.t > T_FIRST_DISCHARGE
+    if obs.armed > 0.5
         @set! mod.Iin = -I_DISCHARGE
     end
     return mod
 end
 
 function tdep_rest!(mod, obs, ctx, integ)
-    if mod.Iin > 0
+    if obs.armed > 0.5 && mod.Iin > 0
         @set! mod.Iin = 0.0
     end
+    return mod
+end
+
+"Counter reset (cyclic): disarm the window and discharge to 2.5 V, where tdep_at_vmin! re-arms it"
+function tdep_reanchor!(mod, obs, ctx, integ)
+    @set! mod.Qt_next = mod.Qt_next + obs.Qt_step
+    @set! mod.armed = 0.0
+    @set! mod.Iin = -I_DISCHARGE
     return mod
 end
 
@@ -245,7 +308,10 @@ end
 SPMe + current source. `calendar=true`: discharge to 2.5 V, charge to `soc_max`, rest.
 `calendar=false`: discharge to 2.5 V, then cycle between `soc_min`/`soc_max` (or the
 voltage limits). Operating conditions are D(x) ~ 0 states so that each experiment
-sets them through `u0`.
+sets them through `u0` (see `case_u0`).
+
+The window is on the SPMe's counted SoC `cell.soc` (in units of Q_NOM), which the
+voltage-limit events reset to 0 and 1.
 """
 function TdepCell(; name, calendar::Bool, params=OKane2022(), Qcell=Q_CELL)
     D = Differential(t)
@@ -254,11 +320,14 @@ function TdepCell(; name, calendar::Bool, params=OKane2022(), Qcell=Q_CELL)
         Tin(t) = 298.15, [input = true]
         soc_min(t) = 0.0, [input = true]
         soc_max(t) = 0.3, [input = true]
+        armed(t) = 0.0                # 1 once the counter has been reset at 2.5 V
+        Qt_next(t) = UNREACHABLE_AH   # throughput of the next counter reset (cyclic)
+        Qt_step(t) = UNREACHABLE_AH   # throughput between counter resets (cyclic)
         V(t)
         I(t)
     end
 
-    @named cell = SPMe(params=params, Q=Qcell)
+    @named cell = SPMe(params=params, Q=Qcell, Q_nom=Q_NOM)
     @named source = Current()
     @named ground = Ground()
 
@@ -269,6 +338,9 @@ function TdepCell(; name, calendar::Bool, params=OKane2022(), Qcell=Q_CELL)
         D(Iin) ~ 0
         D(soc_min) ~ 0
         D(soc_max) ~ 0
+        D(armed) ~ 0
+        D(Qt_next) ~ 0
+        D(Qt_step) ~ 0
         connect(source.n, cell.n)
         connect(source.p, cell.p)
         connect(ground.g, source.n)
@@ -276,26 +348,84 @@ function TdepCell(; name, calendar::Bool, params=OKane2022(), Qcell=Q_CELL)
         source.I.u ~ Iin
     ]
 
+    soc = cell.soc
     events = if calendar
         [
-            [cell.v ~ 2.5] => (tdep_charge_at_vmin!, (; Iin)),
-            [cell.soc ~ soc_max] => (tdep_rest!, (; Iin)),
+            [cell.v ~ 2.5] => (tdep_at_vmin!, (; Iin, soc, armed)),
+            [soc ~ soc_max] => (tdep_rest!, (; Iin), (; armed)),
         ]
     else
         [
-            [cell.v ~ 2.5] => (tdep_charge_at_vmin!, (; Iin)),
-            [cell.v ~ 4.2] => (tdep_discharge_at_vmax!, (; Iin)),
-            [cell.soc ~ soc_min] => (tdep_charge_at_socmin!, (; Iin)),
-            [cell.soc ~ soc_max] => (tdep_discharge_at_socmax!, (; Iin)),
+            [cell.v ~ 2.5] => (tdep_at_vmin!, (; Iin, soc, armed)),
+            [cell.v ~ 4.2] => (tdep_at_vmax!, (; Iin, soc)),
+            [soc ~ soc_min] => (tdep_charge_at_socmin!, (; Iin), (; armed)),
+            [soc ~ soc_max] => (tdep_discharge_at_socmax!, (; Iin), (; armed)),
+            [cell.Qt_Ah ~ Qt_next] => (tdep_reanchor!, (; Iin, armed, Qt_next), (; Qt_step)),
         ]
     end
 
     return System(eqs, t; systems=[cell, source, ground], continuous_events=events, name=name)
 end
 
+"""
+Initial operating conditions of `case` for the compiled system `sys`. A window bound at 0 % or 100 % is the voltage limit itself, as on the cycler (discharge
+until 2.5 V / charge until 4.2 V), so the counted bound is moved out of reach. Only a
+window with both bounds inside (0, 1) gets the periodic counter reset.
+"""
+function case_u0(sys, case)
+    smax = case.soc_max >= 1 ? 2.0 : case.soc_max
+    u0 = [sys.Iin => I_INITIAL, sys.Tin => 273.15 + case.T_C, sys.soc_max => smax]
+    if case.stage == :cyclic
+        smin = case.soc_min <= 0 ? -1.0 : case.soc_min
+        inner = case.soc_min > 0 && case.soc_max < 1 && CFG.reanchor_ah > 0
+        step = inner ? CFG.reanchor_ah : UNREACHABLE_AH
+        append!(u0, [sys.soc_min => smin, sys.Qt_step => step, sys.Qt_next => step])
+    end
+    return u0
+end
+
 # One compiled system per stage per process, built on first use
 const MODELS = Dict{Symbol,Any}()
 const MODEL_LOCK = ReentrantLock()
+
+const SOLVERS = Dict("QNDF" => QNDF, "FBDF" => FBDF, "Rodas5P" => Rodas5P, "Rodas4P" => Rodas4P,
+                     "Rodas23W" => Rodas23W)
+solver_alg() = SOLVERS[CFG.solver]()
+
+"""
+The MTK problem with modified event callbacks:
+- `interp_points`: by default the event conditions (an observed-function evaluation each) are
+  also checked at 10 interpolated points inside every step, to catch a double crossing within
+  one step. The current is constant between events, so checking the step end points (0) gives
+  the same events and saves ≈10 % of the run time.
+- `save`: by default the state is saved just before and after every event (two points per
+  SoC/voltage switch, ~45k-390k points over 150 cyclic days).
+"""
+function with_event_options(prob; interp_points, save)
+    cb = get(prob.kwargs, :callback, nothing)
+    function f(c)
+        c = Setfield.@set c.interp_points = interp_points
+        return Setfield.@set c.save_positions = BitVector([save, save])
+    end
+    newcb = if cb isa SciMLBase.AbstractContinuousCallback
+        f(cb)
+    elseif cb isa SciMLBase.CallbackSet
+        SciMLBase.CallbackSet(map(f, cb.continuous_callbacks)..., cb.discrete_callbacks...)
+    else
+        return prob
+    end
+    kw = merge(NamedTuple(prob.kwargs), (callback=newcb,))
+    return ODEProblem{SciMLBase.isinplace(prob)}(prob.f, prob.u0, prob.tspan, prob.p, prob.problem_type; kw...)
+end
+
+"Drop a compiled stage model (the compiled code stays, the system and problem are freed)"
+function release_model!(stage::Symbol)
+    lock(MODEL_LOCK) do
+        delete!(MODELS, stage)
+    end
+    GC.gc()
+    return nothing
+end
 
 function get_model(stage::Symbol)
     lock(MODEL_LOCK) do
@@ -303,7 +433,15 @@ function get_model(stage::Symbol)
             t0 = time()
             sys = mtkcompile(TdepCell(name=:sys, calendar=(stage == :calendar)))
             u0 = [sys.Iin => I_INITIAL, sys.Tin => 298.15, sys.soc_min => 0.0, sys.soc_max => 0.3]
-            prob = ODEProblem(sys, u0, (0.0, DAY))
+            # Sparse Jacobian (≈18 % non-zero, KLU) instead of a dense LU: ≈1.5× faster. The
+            # symbolic Jacobian is not faster and gives NaN where the stress-driven LAM rate
+            # β·σ^m is differentiated at zero stress with m < 1 (ForwardDiff gives 0 there).
+            CFG.jacobian in (:sparse, :dense, :sparse_analytic) || error("unknown TDEP_JACOBIAN $(CFG.jacobian)")
+            prob = ODEProblem(sys, u0, (0.0, DAY); sparse=CFG.jacobian != :dense,
+                              jac=CFG.jacobian == :sparse_analytic)
+            # (the calendar model has only two events: keep saving them)
+            prob = with_event_options(prob; interp_points=CFG.event_interp_points,
+                                      save=stage == :calendar || CFG.save_events)
             getters = (
                 C = getsym(sys, sys.cell.C_cell),
                 LAMp = getsym(sys, sys.cell.LAMₚ),
@@ -554,7 +692,7 @@ function interp1(xs, ys, x)
     return ys[i-1] + (x - x0) / (x1 - x0) * (ys[i] - ys[i-1])
 end
 
-"Ohmic resistance −Rᵢ/I averaged over ±6 h around ts (points with current flowing)"
+"Ohmic resistance −Rᵢ/I averaged over the saved points within ±6 h of ts that carry current"
 function window_resistance(ts, tvec, Ri, I; halfwidth=0.25DAY)
     acc, n = 0.0, 0
     lo = searchsortedfirst(tvec, ts - halfwidth)
@@ -590,14 +728,15 @@ function run_case(stage::Symbol, c::Int, θ::Vector{Float64}, limit_s::Float64=6
     M = get_model(stage)
     sys = M.sys
     try
-        u0 = [sys.Iin => I_INITIAL, sys.Tin => 273.15 + case.T_C, sys.soc_max => case.soc_max]
-        stage == :cyclic && push!(u0, sys.soc_min => case.soc_min)
+        u0 = case_u0(sys, case)
         prob = remake(M.prob; u0=u0, p=parameter_pairs(sys, stage, θ, case.T_C),
                       tspan=(0.0, case.t_end_days * DAY), build_initializeprob=false)
         deadline = wall0 + limit_s
         watchdog = DiscreteCallback((u, tt, integ) -> time() > deadline, terminate!;
                                     save_positions=(false, false))
-        sol = solve(prob, QNDF(); saveat=DAY, maxiters=10^8, callback=watchdog)
+        saveat = stage == :cyclic ? 3600 * CFG.cyclic_save_hours : DAY
+        sol = solve(prob, solver_alg(); saveat=saveat, maxiters=10^8, callback=watchdog,
+                    reltol=CFG.reltol, abstol=CFG.abstol)
     catch err
         msg = sprint(showerror, err)
         @warn "[$(myid())] $(case.name): simulation threw" exception = msg
@@ -695,7 +834,23 @@ function run_case(stage::Symbol, c::Int, θ::Vector{Float64}, limit_s::Float64=6
     return res, daily, DataFrame(rows)
 end
 
-run_task(args) = run_case(args...)
+"Resident memory of this process (GB)"
+rss_gb() = Sys.islinux() ? parse(Int, split(read("/proc/self/statm", String))[2]) * 4096 / 2^30 :
+                            Sys.maxrss() / 2^30
+
+"Full GC and return freed malloc memory to the OS (keeps the worker RSS flat between simulations)"
+function free_memory!()
+    GC.gc()
+    Sys.islinux() && ccall(:malloc_trim, Cint, (Csize_t,), 0)
+    return nothing
+end
+
+function run_task(args)
+    r = run_case(args...)
+    # on worker processes only: in threads mode a full GC would stop all threads
+    args[1] == :cyclic && myid() != 1 && free_memory!()
+    return merge(r, (rss_gb=rss_gb(),))
+end
 export_task(args) = run_case(args...; export_tables=true)
 
 "Compile the stage model and its solver code with a short simulation"
@@ -705,11 +860,10 @@ function warmup!(stage::Symbol)
     case = CASES[stage][1]
     M = get_model(stage); sys = M.sys
     θ = initial_coefficients(stage)
-    u0 = [sys.Iin => I_INITIAL, sys.Tin => 273.15 + case.T_C, sys.soc_max => case.soc_max]
-    stage == :cyclic && push!(u0, sys.soc_min => case.soc_min)
+    u0 = case_u0(sys, case)
     prob = remake(M.prob; u0=u0, p=parameter_pairs(sys, stage, θ, case.T_C),
                   tspan=(0.0, 0.05DAY), build_initializeprob=false)
-    solve(prob, QNDF(); saveat=DAY, maxiters=10^7)
+    solve(prob, solver_alg(); saveat=DAY, maxiters=10^7, reltol=CFG.reltol, abstol=CFG.abstol)
     return time() - t0
 end
 
@@ -864,18 +1018,19 @@ function evaluate_population!(T::Tracker, U::AbstractMatrix, outdir, io)
 
     n_incomplete = count(r -> !r.complete, res)
     gen_wall = time() - g0
+    max_rss = maximum(r -> hasproperty(r, :rss_gb) ? r.rss_gb : 0.0, res)
     reasons = Dict{String,Int}()
     for r in res
         r.complete || (reasons[r.retcode] = get(reasons, r.retcode, 0) + 1)
     end
     open(joinpath(outdir, "$(stage)_history.csv"), "a") do f
-        T.gen == 1 && println(f, "generation,elapsed_h,gen_wall_s,best_loss,gen_min,gen_median,incomplete_sims,max_sim_wall_s")
-        @printf(f, "%d,%.3f,%.1f,%.6g,%.6g,%.6g,%d,%.1f\n", T.gen, (time() - T.t_start) / 3600, gen_wall,
-                T.best_loss, losses[kbest], median(losses), n_incomplete, maximum(r.wall for r in res))
+        T.gen == 1 && println(f, "generation,elapsed_h,gen_wall_s,best_loss,gen_min,gen_median,incomplete_sims,max_sim_wall_s,max_worker_rss_gb")
+        @printf(f, "%d,%.3f,%.1f,%.6g,%.6g,%.6g,%d,%.1f,%.2f\n", T.gen, (time() - T.t_start) / 3600, gen_wall,
+                T.best_loss, losses[kbest], median(losses), n_incomplete, maximum(r.wall for r in res), max_rss)
     end
-    logmsg(io, @sprintf("%s gen %d: best %.4g | gen min %.4g median %.4g | %d/%d sims incomplete | %.0f s%s",
+    logmsg(io, @sprintf("%s gen %d: best %.4g | gen min %.4g median %.4g | %d/%d sims incomplete | %.0f s | max worker RSS %.2f GB%s",
                         stage, T.gen, T.best_loss, losses[kbest], median(losses), n_incomplete, length(res),
-                        gen_wall, improved ? "  (new best)" : ""))
+                        gen_wall, max_rss, improved ? "  (new best)" : ""))
     isempty(reasons) || logmsg(io, "    incomplete: " * join(["$k ×$v" for (k, v) in reasons], ", "))
     if improved
         for (c, r) in enumerate(T.best_cases)
@@ -936,7 +1091,11 @@ function run_stage(stage, cfg, outdir, io)
     u0 = to_u(T, θ0)
 
     slots = nprocs() > 1 ? nworkers() : Threads.nthreads()
-    λ = cfg.popsize > 0 ? cfg.popsize : max(4 + floor(Int, 3 * log(n)), fld(slots, length(cases)))
+    # Default CMA-ES population, enlarged so that the last wave of simulations fills all
+    # slots (a generation waits for its slowest wave anyway)
+    λ0 = 4 + floor(Int, 3 * log(n))
+    waves = cld(λ0 * length(cases), slots)
+    λ = cfg.popsize > 0 ? cfg.popsize : max(λ0, fld(waves * slots, length(cases)))
     logmsg(io, "CMA-ES: popsize $λ, σ0 $σ0, maxiter $(cfg.maxiter[stage]), $(λ * length(cases)) simulations per generation on $slots slots")
 
     # Baseline: the initial point
@@ -981,6 +1140,7 @@ function main()
 
     if :cyclic in cfg.stages
         @everywhere set_calendar_coeffs!($cal)
+        @everywhere release_model!(:calendar)
         run_stage(:cyclic, cfg, cfg.output, io)
     end
 
