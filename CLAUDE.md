@@ -46,7 +46,7 @@ Nothing is passed between stages programmatically. Optimiser output is pasted in
 
 - The calendar `SingleCell` has a single `end_soc` input and a charge → rest protocol; the cyclic one has `soc_min`/`soc_max` and a charge ↔ discharge protocol. `functions.jl` switches between the two with `calendar_ageing=true/false` (the calendar variant rests at `soc_max`). `run.jl` compiles both: `sys` for the cyclic cases and `sys_cal` for the calendar cases; the parameter lists keyed on `sys.…` symbols are applied to both.
 - The tuners build the cell with `Qcell=4.96, params=OKane2022()`; `run.jl` uses the `functions.jl` defaults (`Qcell=4.89`).
-- `cyclic_ageing_no_exp1.jl` is `cyclic_ageing.jl` minus Expt 1, and uses the nominal chamber temperature where the original uses the measured cell temperatures in `real_temps`.
+- `cyclic_ageing_no_exp1.jl` is `cyclic_ageing.jl` minus Expt 1. Both use the nominal chamber temperature; `real_temps` (measured cell temperatures) in `cyclic_ageing.jl` is kept only for comparison.
 - [run_gpu.jl](run_gpu.jl) is an older copy of the cyclic tuner that sits at the repo root but still uses `../data` and `../plots` paths.
 
 `load_datasets()` returns a flat vector: indices 1–9 are calendar (temperature-major over 0/25/45 °C, then SoC 30/50/80), 10–18 are cyclic (temperature-major over 10/25/40 °C, then Expt 1/2/3). `load_calendar_lam()` returns the anode LAM of the calendar cells (as a fraction) in the same order as indices 1–9; its measurement days differ from the capacity ones.
@@ -58,6 +58,10 @@ Nothing is passed between stages programmatically. Optimiser output is pasted in
 - The cycling protocol is implemented with MTK `continuous_events` whose affects flip `Iin` (`@set! mod.Iin = ...`) when the cell hits a voltage limit (2.5 V / 4.2 V) or an SoC bound.
 - Each ensemble trajectory sets its own conditions through `remake(prob, u0 = cases[i], build_initializeprob = false)`, leaving the parameter object free for the optimiser.
 - `charge!` ignores events before `t = 3400 s` so that the initial full discharge completes before cycling starts.
+
+### Cell heating
+
+Every `SingleCell` copy takes `thermal=true/false`, and all scripts compile with `thermal=true`. The cell then gets BatteryToolkit's `CoreSurfaceThermal`, a two-state core/surface RC model driven by `cell.Q_heat` (W). `Tin` becomes the ambient (chamber) temperature; the electrochemistry and ageing see `thermal.T_core`, and `thermal.T_surf` is the can temperature. Every case must also set `thermal.T_core` and `thermal.T_surf` to the chamber temperature, because `remake(..., build_initializeprob=false)` otherwise keeps the 298.15 K start. The thermal parameters are `tunable=false`, so they don't enter the `subset_tunables` buffer. The tuned results in the scripts were fitted isothermally (with `real_temps` as the cell temperature in `cyclic_ageing.jl`).
 
 ### Optimisation plumbing
 

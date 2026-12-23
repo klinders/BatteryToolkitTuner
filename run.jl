@@ -12,8 +12,8 @@ include("src/functions.jl")
 t_end = 150
 
 # One system per protocol: sys cycles between soc_min and soc_max, sys_cal charges to soc_max and rests
-@mtkcompile sys = SingleCell(calendar_ageing=false)
-@mtkcompile sys_cal = SingleCell(calendar_ageing=true)
+@mtkcompile sys = SingleCell(calendar_ageing=false, thermal=true)
+@mtkcompile sys_cal = SingleCell(calendar_ageing=true, thermal=true)
 
 calendar_results = [
     [
@@ -217,13 +217,13 @@ for (j, T) in enumerate(temperatures)
     parameters = [calendar_results[j];cyclic_results[j]]
 
     calendar_cases = [
-        [sys_cal.Iin=>-4.89, sys_cal.Tin=>273.15+T_cal, sys_cal.soc_max=>soc] for soc in calendar_socs
+        [sys_cal.Iin=>-4.89, sys_cal.Tin=>273.15+T_cal, sys_cal.thermal.T_core=>273.15+T_cal, sys_cal.thermal.T_surf=>273.15+T_cal, sys_cal.soc_max=>soc] for soc in calendar_socs
     ]
 
     cyclic_cases = [
-        [sys.Iin=>-5, sys.Tin=>273.15+T, sys.soc_min=>0.0, sys.soc_max=>0.3],
-        [sys.Iin=>-5, sys.Tin=>273.15+T, sys.soc_min=>0.7, sys.soc_max=>0.85],
-        [sys.Iin=>-5, sys.Tin=>273.15+T, sys.soc_min=>0.85, sys.soc_max=>1],
+        [sys.Iin=>-5, sys.Tin=>273.15+T, sys.thermal.T_core=>273.15+T, sys.thermal.T_surf=>273.15+T, sys.soc_min=>0.0, sys.soc_max=>0.3],
+        [sys.Iin=>-5, sys.Tin=>273.15+T, sys.thermal.T_core=>273.15+T, sys.thermal.T_surf=>273.15+T, sys.soc_min=>0.7, sys.soc_max=>0.85],
+        [sys.Iin=>-5, sys.Tin=>273.15+T, sys.thermal.T_core=>273.15+T, sys.thermal.T_surf=>273.15+T, sys.soc_min=>0.85, sys.soc_max=>1],
     ]
 
     calendar_sols = test_all_cases(sys_cal, calendar_cases, QNDF(); parameters=parameters, period=(0, 24*3600*t_end_calendar), maxiters=1e8)
