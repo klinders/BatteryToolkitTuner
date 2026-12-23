@@ -13,7 +13,7 @@ socs = [
     [85,100]
 ]
 real_temps = [
-    # [17, 29, 42],
+    [17, 29, 42],
     [16, 28, 41],
     [15, 29, 40]
 ]
@@ -74,7 +74,7 @@ function discharge!(mod, obs, ctx, int)
 end
 
 
-function SingleCell(;name, params=Chen2020(), Qcell=4.89, T=298.15, kargs...)
+function SingleCell(;name, params=Chen2020(), Qcell=4.89, T=298.15, thermal=false, kargs...)
 
     D = Differential(t)
 
@@ -103,7 +103,6 @@ function SingleCell(;name, params=Chen2020(), Qcell=4.89, T=298.15, kargs...)
         connect(source.n, cell.n)
         connect(source.p, cell.p)
         connect(ground.g, source.n)
-        cell.T.u ~ Tin
 
         source.I.u ~  Iin
     ]
@@ -115,11 +114,24 @@ function SingleCell(;name, params=Chen2020(), Qcell=4.89, T=298.15, kargs...)
         [cell.soc ~ soc_max]=>(discharge!,(;Iin))
     ]
 
-    return System(eqs, t; systems=[cell, source, ground],continuous_events=events, name=name, kargs...)
+    systems = [cell, source, ground]
+    if thermal
+        # Two-state core/surface thermal model (BatteryToolkit.CoreSurfaceThermal): Tin is the
+        # ambient (chamber) temperature and the cell sees the core temperature thermal.T_core
+        thermal_model = CoreSurfaceThermal(name=:thermal, T₀=T)
+        push!(eqs, thermal_model.T_amb.u ~ Tin)
+        push!(eqs, connect(thermal_model.T, cell.T))
+        push!(eqs, thermal_model.Q.u ~ cell.Q_heat)
+        push!(systems, thermal_model)
+    else
+        push!(eqs, cell.T.u ~ Tin)
+    end
+
+    return System(eqs, t; systems=systems,continuous_events=events, name=name, kargs...)
 end
 
 @info "Compiling"
-@mtkcompile sys = SingleCell(Qcell=4.96, params=OKane2022())
+@mtkcompile sys = SingleCell(Qcell=4.96, params=OKane2022(), thermal=true)
 
 sys = subset_tunables(sys, [
     sys.cell.cracking_n.k_cr, 
@@ -216,9 +228,9 @@ using Base.Threads
     end
 
     u0_arr = [
-        # [sys.Iin=>-5, sys.Tin=>273.15+real_temps[1][i_T], sys.soc_min=>0.0, sys.soc_max=>0.3],
-        [sys.Iin=>-5, sys.Tin=>273.15+real_temps[2][i_T], sys.soc_min=>0.7, sys.soc_max=>0.85],
-        [sys.Iin=>-5, sys.Tin=>273.15+real_temps[3][i_T], sys.soc_min=>0.85, sys.soc_max=>1.0],
+        # [sys.Iin=>-5, sys.Tin=>273.15+T, sys.thermal.T_core=>273.15+T, sys.thermal.T_surf=>273.15+T, sys.soc_min=>0.0, sys.soc_max=>0.3],
+        [sys.Iin=>-5, sys.Tin=>273.15+T, sys.thermal.T_core=>273.15+T, sys.thermal.T_surf=>273.15+T, sys.soc_min=>0.7, sys.soc_max=>0.85],
+        [sys.Iin=>-5, sys.Tin=>273.15+T, sys.thermal.T_core=>273.15+T, sys.thermal.T_surf=>273.15+T, sys.soc_min=>0.85, sys.soc_max=>1.0],
     ]
 
     N = length(u0_arr)
@@ -257,6 +269,7 @@ using Base.Threads
     get_lam_p = getsym(sys, sys.cell.LAMₚ)
     get_lam_n = getsym(sys, sys.cell.LAMₙ)
     get_lli = getsym(sys, sys.cell.LLI)
+    get_t = getsym(sys, sys.t)
 
     function cost(solution)
         err = 0.0
@@ -271,13 +284,14 @@ using Base.Threads
             lam_p = get_lam_p(solution[i])
             lam_n = get_lam_n(solution[i])
             lli = get_lli(solution[i])
+            t_now = get_t(solution[i])
 
             for d in eachrow(real_data[i])
                 # 6 comes from the saves during the three events
                 if d.t > t_end
                     continue
                 end
-                index = findfirst(x->x>=d.t*24*3600, solution[i][sys.t])
+                index = findfirst(x->x>=d.t*24*3600, t_now)
                 err += (
                     abs2.(lam_p[index] .- d.lam_p) + 
                     abs2.(lam_n[index] .- d.lam_n) + 
@@ -337,6 +351,7 @@ using Base.Threads
 
 end
 
+# Calendar
 # T=0 
 # result = retcode: Default
 # u: [0.2, 2.141364510787677e-15, 7.271349692756622e-21, 0.007631492283260097, 4.5]
@@ -351,6 +366,18 @@ end
 # result = retcode: Default
 # u: [0.7645442059411685, 6.141416974111299e-15, 3.0989558838167383e-22, 1.0e-6, 3.5]
 # Final objective value:     0.02486319054475867
+
+# Cyclic
+#  Info: Any[retcode: Default
+# │ u: [1.0e-12, 0.7, 1.0e-9, 3.0, 1.5, 1.0e-23, 1.0e-10, 1.0, 1.0e-10, 1.0]
+# │ Final objective value:     0.005075006520485428
+# │ , retcode: Default
+# │ u: [1.0e-12, 0.5787766443969277, 1.0e-9, 3.0, 1.3046699274074824, 1.0e-23, 2.4275790952960197e-7, 1.0039888559143657, 1.6799060016727642e-7, 1.0514855626455737]
+# │ Final objective value:     0.000846758080456776
+# │ , retcode: Default
+# │ u: [1.0e-12, 0.7, 1.0e-9, 1.5, 1.0013938734020311, 1.0e-23, 1.0e-10, 1.0, 1.0e-10, 1.0]
+# │ Final objective value:     0.0040970494671171915
+# │ ]
 
 ## Plot the results
 # results = [
@@ -388,3 +415,8 @@ end
 # save(joinpath(@__DIR__,"../plots/cyclic","optimized_parameters.png"), f)
 
 # @show f
+
+# Results
+# [1.0e-12, 0.6972220727600863, 1.0e-9, 2.879700474506838, 1.0015228465770387, 1.0e-23, 6.640538983816216e-8, 1.0, 9.457937084763341e-8, 1.002200780720488]
+# 
+# 

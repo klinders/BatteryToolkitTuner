@@ -8,6 +8,8 @@ make_plots = false
 
 temperatures = [10, 25, 40]
 socs = [[0,30], [70,85], [85,100]]
+# Measured cell temperatures. Not used any more: the thermal model solves the cell
+# temperature from the chamber temperature T. Kept for comparison with sys.thermal.T_surf.
 real_temps = [
     [17, 29, 42],
     [16, 28, 41],
@@ -70,7 +72,7 @@ function discharge!(mod, obs, ctx, int)
 end
 
 
-function SingleCell(;name, params=Chen2020(), Qcell=4.89, T=298.15, kargs...)
+function SingleCell(;name, params=Chen2020(), Qcell=4.89, T=298.15, thermal=false, kargs...)
 
     D = Differential(t)
 
@@ -99,7 +101,6 @@ function SingleCell(;name, params=Chen2020(), Qcell=4.89, T=298.15, kargs...)
         connect(source.n, cell.n)
         connect(source.p, cell.p)
         connect(ground.g, source.n)
-        cell.T.u ~ Tin
 
         source.I.u ~  Iin
     ]
@@ -111,11 +112,24 @@ function SingleCell(;name, params=Chen2020(), Qcell=4.89, T=298.15, kargs...)
         [cell.soc ~ soc_max]=>(discharge!,(;Iin))
     ]
 
-    return System(eqs, t; systems=[cell, source, ground],continuous_events=events, name=name, kargs...)
+    systems = [cell, source, ground]
+    if thermal
+        # Two-state core/surface thermal model (BatteryToolkit.CoreSurfaceThermal): Tin is the
+        # ambient (chamber) temperature and the cell sees the core temperature thermal.T_core
+        thermal_model = CoreSurfaceThermal(name=:thermal, T₀=T)
+        push!(eqs, thermal_model.T_amb.u ~ Tin)
+        push!(eqs, connect(thermal_model.T, cell.T))
+        push!(eqs, thermal_model.Q.u ~ cell.Q_heat)
+        push!(systems, thermal_model)
+    else
+        push!(eqs, cell.T.u ~ Tin)
+    end
+
+    return System(eqs, t; systems=systems,continuous_events=events, name=name, kargs...)
 end
 
 @info "Compiling"
-@mtkcompile sys = SingleCell(Qcell=4.96, params=OKane2022())
+@mtkcompile sys = SingleCell(Qcell=4.96, params=OKane2022(), thermal=true)
 
 sys = subset_tunables(sys, [
     sys.cell.cracking_n.k_cr, 
@@ -211,9 +225,9 @@ using Base.Threads
     end
 
     u0_arr = [
-        [sys.Iin=>-5, sys.Tin=>273.15+real_temps[1][i_T], sys.soc_min=>0.0, sys.soc_max=>0.3],
-        [sys.Iin=>-5, sys.Tin=>273.15+real_temps[2][i_T], sys.soc_min=>0.7, sys.soc_max=>0.85],
-        [sys.Iin=>-5, sys.Tin=>273.15+real_temps[3][i_T], sys.soc_min=>0.85, sys.soc_max=>1.0],
+        [sys.Iin=>-5, sys.Tin=>273.15+T, sys.thermal.T_core=>273.15+T, sys.thermal.T_surf=>273.15+T, sys.soc_min=>0.0, sys.soc_max=>0.3],
+        [sys.Iin=>-5, sys.Tin=>273.15+T, sys.thermal.T_core=>273.15+T, sys.thermal.T_surf=>273.15+T, sys.soc_min=>0.7, sys.soc_max=>0.85],
+        [sys.Iin=>-5, sys.Tin=>273.15+T, sys.thermal.T_core=>273.15+T, sys.thermal.T_surf=>273.15+T, sys.soc_min=>0.85, sys.soc_max=>1.0],
     ]
 
     N = length(u0_arr)

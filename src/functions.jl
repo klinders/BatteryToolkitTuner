@@ -34,7 +34,7 @@ function discharge!(mod, obs, ctx, int)
     @set! mod.Iin = -4.89
 end
 
-function SingleCell(;name, params=OKane2022(), Qcell=4.89, T=298.15, calendar_ageing=false, kargs...)
+function SingleCell(;name, params=OKane2022(), Qcell=4.89, T=298.15, thermal=false, calendar_ageing=false, kargs...)
 
     D = Differential(t)
 
@@ -66,7 +66,6 @@ function SingleCell(;name, params=OKane2022(), Qcell=4.89, T=298.15, calendar_ag
         connect(source.n, cell.n)
         connect(source.p, cell.p)
         connect(ground.g, source.n)
-        cell.T.u ~ Tin
         source.I.u ~  Iin
     ]
 
@@ -85,7 +84,20 @@ function SingleCell(;name, params=OKane2022(), Qcell=4.89, T=298.15, calendar_ag
         ]
     end
 
-    return System(eqs, t; name=name, continuous_events=events,systems=[cell,source,ground], kargs...)
+    systems = [cell, source, ground]
+    if thermal
+        # Two-state core/surface thermal model (BatteryToolkit.CoreSurfaceThermal): Tin is the
+        # ambient (chamber) temperature and the cell sees the core temperature thermal.T_core
+        thermal_model = CoreSurfaceThermal(name=:thermal, T₀=T)
+        push!(eqs, thermal_model.T_amb.u ~ Tin)
+        push!(eqs, connect(thermal_model.T, cell.T))
+        push!(eqs, thermal_model.Q.u ~ cell.Q_heat)
+        push!(systems, thermal_model)
+    else
+        push!(eqs, cell.T.u ~ Tin)
+    end
+
+    return System(eqs, t; name=name, continuous_events=events,systems=systems, kargs...)
 end
 
 function test_all_cases(sys, cases, args...; parameters=[], period=(0, 24*3600*365), kargs...)
@@ -148,4 +160,25 @@ function load_datasets()
 
     return real_data
 
+end
+
+# Anode LAM of the calendar cells, in the same order as the first nine entries of load_datasets()
+function load_calendar_lam()
+    lam_data = Vector{DataFrame}()
+
+    data = matread(joinpath(@__DIR__,"../data/Kuzhiyil/RPTx_analysis_data.mat"))
+
+    for T in [0, 25, 45]
+        for soc in [30, 50, 80]
+            d = data["Temperature_$(T)"]["SOC_$(soc)"]
+            # The file stores LAM in percent
+            push!(lam_data, DataFrame((
+                t=Float64.(vec(d["LAM_days"])),
+                lam_n=vec(d["LAM_mean"])/100,
+                lam_n_std=vec(d["LAM_std"])/100
+            )))
+        end
+    end
+
+    return lam_data
 end
