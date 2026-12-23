@@ -55,6 +55,15 @@
 #  soc_max · Q_NOM from 2.5 V. Not modelled: the CV phase at 4.2 V (the model's 100 %
 #  is the end of the C/3 constant-current charge) and the cycling inside the RPTs.
 #
+#  Cell heating (TDEP_THERMAL=true, default): the SPMe is coupled to BatteryToolkit's
+#  CoreSurfaceThermal, a two-state core/surface RC model driven by the cell's heat
+#  generation. Tin is then the chamber temperature (the nominal 0/25/45 or 10/25/40 °C),
+#  the electrochemistry and ageing see thermal.T_core, and both thermal states start at
+#  the chamber temperature. The temperature polynomials are still evaluated at the
+#  experiment temperature T_C (the measured mean cell temperature of the cyclic sets
+#  with TDEP_MEASURED_TEMPERATURE=true, else the chamber temperature). With
+#  TDEP_THERMAL=false the cell is isothermal at T_C, as before.
+#
 #  Optimiser: CMA-ES (CMAEvolutionStrategy.jl) on the coefficients rescaled to
 #  the unit box. Each generation evaluates popsize × n_experiments simulations in
 #  parallel on Distributed workers (or threads if there are no workers).
@@ -110,6 +119,9 @@
 #      TDEP_CYCLIC_T_END_DAYS    simulated cyclic days (≈ 8100 A·h)          [150]
 #      TDEP_ALIGN                cyclic data matched by "throughput" or "days" [throughput]
 #      TDEP_MEASURED_TEMPERATURE use measured cyclic cell temperatures       [true]
+#                                (for the polynomials; with TDEP_THERMAL also the
+#                                chamber temperature drives the thermal model)
+#      TDEP_THERMAL              core/surface heating model (false = isothermal) [true]
 #      TDEP_SLOW_FACTOR          a simulation is stopped after this many times the
 #                                typical time of its experiment (previous generation) [5]
 #      TDEP_MIN_SIM_MINUTES      ... but never before                        [5]
@@ -234,12 +246,13 @@ function load_config()
                           :cyclic => envfloat("TDEP_CYCLIC_T_END_DAYS", smoke ? 1.0 : 150.0)),
         align = Symbol(envstr("TDEP_ALIGN", "throughput")),
         measured_temperature = envbool("TDEP_MEASURED_TEMPERATURE", true),
+        thermal = envbool("TDEP_THERMAL", true),
         max_sim_minutes = envfloat("TDEP_MAX_SIM_MINUTES", smoke ? 20.0 : 120.0),
         min_sim_minutes = envfloat("TDEP_MIN_SIM_MINUTES", smoke ? 1.0 : 5.0),
         slow_factor = envfloat("TDEP_SLOW_FACTOR", 5.0),
         workers = envint("TDEP_WORKERS", 0),
         worker_heap = envstr("TDEP_WORKER_HEAP", default_worker_heap()),
-        solver = envstr("TDEP_SOLVER", "QNDF"),
+        solver = envstr("TDEP_SOLVER", "Rodas5P"),
         jacobian = Symbol(envstr("TDEP_JACOBIAN", "sparse")),
         reltol = envfloat("TDEP_RELTOL", 1e-5),
         abstol = envfloat("TDEP_ABSTOL", 1e-8),
@@ -310,10 +323,14 @@ SPMe + current source. `calendar=true`: discharge to 2.5 V, charge to `soc_max`,
 voltage limits). Operating conditions are D(x) ~ 0 states so that each experiment
 sets them through `u0` (see `case_u0`).
 
+`thermal=true`: `Tin` is the ambient (chamber) temperature of a CoreSurfaceThermal model
+heated by `cell.Q_heat`, and the cell sees its core temperature. `thermal=false`: the cell
+is isothermal at `Tin`.
+
 The window is on the SPMe's counted SoC `cell.soc` (in units of Q_NOM), which the
 voltage-limit events reset to 0 and 1.
 """
-function TdepCell(; name, calendar::Bool, params=OKane2022(), Qcell=Q_CELL)
+function TdepCell(; name, calendar::Bool, thermal::Bool, params=OKane2022(), Qcell=Q_CELL)
     D = Differential(t)
     ModelingToolkit.@variables begin
         Iin(t) = 0, [input = true]
@@ -344,9 +361,18 @@ function TdepCell(; name, calendar::Bool, params=OKane2022(), Qcell=Q_CELL)
         connect(source.n, cell.n)
         connect(source.p, cell.p)
         connect(ground.g, source.n)
-        cell.T.u ~ Tin
         source.I.u ~ Iin
     ]
+    systems = [cell, source, ground]
+    if thermal
+        thermal_model = CoreSurfaceThermal(name=:thermal)
+        append!(eqs, [thermal_model.T_amb.u ~ Tin,
+                      connect(thermal_model.T, cell.T),
+                      thermal_model.Q.u ~ cell.Q_heat])
+        push!(systems, thermal_model)
+    else
+        push!(eqs, cell.T.u ~ Tin)
+    end
 
     soc = cell.soc
     events = if calendar
@@ -364,17 +390,26 @@ function TdepCell(; name, calendar::Bool, params=OKane2022(), Qcell=Q_CELL)
         ]
     end
 
-    return System(eqs, t; systems=[cell, source, ground], continuous_events=events, name=name)
+    return System(eqs, t; systems=systems, continuous_events=events, name=name)
 end
 
 """
-Initial operating conditions of `case` for the compiled system `sys`. A window bound at 0 % or 100 % is the voltage limit itself, as on the cycler (discharge
+Initial operating conditions of `case` for the compiled system `sys` (with the thermal
+model: ambient and both thermal states at the chamber temperature). A window bound at 0 % or 100 % is the voltage limit itself, as on the cycler (discharge
 until 2.5 V / charge until 4.2 V), so the counted bound is moved out of reach. Only a
 window with both bounds inside (0, 1) gets the periodic counter reset.
 """
 function case_u0(sys, case)
     smax = case.soc_max >= 1 ? 2.0 : case.soc_max
-    u0 = [sys.Iin => I_INITIAL, sys.Tin => 273.15 + case.T_C, sys.soc_max => smax]
+    if CFG.thermal
+        # chamber temperature; the cell starts in equilibrium with it (remake with
+        # build_initializeprob=false would otherwise keep the 298.15 K default)
+        Tamb = 273.15 + case.T_amb_C
+        u0 = Pair{Any,Float64}[sys.Iin => I_INITIAL, sys.Tin => Tamb, sys.soc_max => smax,
+                               sys.thermal.T_core => Tamb, sys.thermal.T_surf => Tamb]
+    else
+        u0 = Pair{Any,Float64}[sys.Iin => I_INITIAL, sys.Tin => 273.15 + case.T_C, sys.soc_max => smax]
+    end
     if case.stage == :cyclic
         smin = case.soc_min <= 0 ? -1.0 : case.soc_min
         inner = case.soc_min > 0 && case.soc_max < 1 && CFG.reanchor_ah > 0
@@ -431,7 +466,7 @@ function get_model(stage::Symbol)
     lock(MODEL_LOCK) do
         get!(MODELS, stage) do
             t0 = time()
-            sys = mtkcompile(TdepCell(name=:sys, calendar=(stage == :calendar)))
+            sys = mtkcompile(TdepCell(name=:sys, calendar=(stage == :calendar), thermal=CFG.thermal))
             u0 = [sys.Iin => I_INITIAL, sys.Tin => 298.15, sys.soc_min => 0.0, sys.soc_max => 0.3]
             # Sparse Jacobian (≈18 % non-zero, KLU) instead of a dense LU: ≈1.5× faster. The
             # symbolic Jacobian is not faster and gives NaN where the stress-driven LAM rate
@@ -457,6 +492,9 @@ function get_model(stage::Symbol)
                 Qcr = getsym(sys, sys.cell.cracking_n.Q_sei),
                 QlamP = getsym(sys, sys.cell.lam_p.Q_loss),
                 QlamN = getsym(sys, sys.cell.lam_n.Q_loss),
+                # cell temperature (K): the core and can of the thermal model, else the input
+                Tcore = getsym(sys, CFG.thermal ? sys.thermal.T_core : sys.Tin),
+                Tsurf = getsym(sys, CFG.thermal ? sys.thermal.T_surf : sys.Tin),
             )
             @info "[$(myid())] compiled $stage model in $(round(time() - t0, digits=1)) s"
             (; sys, prob, getters)
@@ -589,7 +627,8 @@ end
 struct Case
     stage::Symbol
     name::String
-    T_C::Float64       # temperature of the model and of the polynomials
+    T_C::Float64       # temperature of the polynomials (and of the isothermal model)
+    T_amb_C::Float64   # chamber temperature (ambient of the thermal model)
     soc_min::Float64
     soc_max::Float64
     t_end_days::Float64
@@ -611,7 +650,7 @@ function load_calendar_cases(t_end_days)
             ld = Float64.(vec(l["LAM_days"])); lm = vec(l["LAM_mean"]) ./ 100   # percent → fraction
             append!(targets, [Target(:LAMn, ld[k], NaN, lm[k], 1) for k in eachindex(ld) if ld[k] <= t_end_days])
         end
-        push!(cases, Case(:calendar, "cal_T$(T)_SOC$(soc)", T, 0.0, soc / 100, t_end_days, targets))
+        push!(cases, Case(:calendar, "cal_T$(T)_SOC$(soc)", T, T, 0.0, soc / 100, t_end_days, targets))
     end
     return cases
 end
@@ -655,7 +694,7 @@ function load_cyclic_cases(t_end_days, align, measured_temperature)
                 iR0 !== nothing && valid(R[k]) && push!(targets, Target(:dR, days[k], a, R[k] - R[rows[iR0]], cell))
             end
         end
-        push!(cases, Case(:cyclic, "cyc_T$(T)_Expt$(e)", T_C, smin, smax, t_end_days, targets))
+        push!(cases, Case(:cyclic, "cyc_T$(T)_Expt$(e)", T_C, T, smin, smax, t_end_days, targets))
     end
     return cases
 end
@@ -714,7 +753,7 @@ end
 ρ(r) = r^2 / (1 + r^2 / R_CAP^2)
 
 failed_result(msg; wall=0.0) = (loss=2 * RHO_MISSING, complete=false, t_reached=0.0,
-    retcode=msg, wall=wall, rmse=Dict{Symbol,Float64}(), n_missing=-1)
+    retcode=msg, wall=wall, rmse=Dict{Symbol,Float64}(), n_missing=-1, T_core_mean=NaN, T_core_max=NaN)
 
 """
 Simulate experiment `c` of `stage` for coefficient vector θ and return its loss.
@@ -809,8 +848,10 @@ function run_case(stage::Symbol, c::Int, θ::Vector{Float64}, limit_s::Float64=6
     # An unfinished simulation is always worse than a finished one, and worse the earlier it stopped
     complete || (loss += RHO_MISSING * (1 - t_reached / (case.t_end_days * DAY)))
     rmse = Dict(q => sqrt(mean(v)) for (q, v) in sq if !isempty(v))
+    Tcore = G.Tcore(sol)
     res = (loss=loss, complete=complete, t_reached=t_reached / DAY, retcode=string(sol.retcode),
-           wall=time() - wall0, rmse=rmse, n_missing=n_missing)
+           wall=time() - wall0, rmse=rmse, n_missing=n_missing,
+           T_core_mean=mean(Tcore) - 273.15, T_core_max=maximum(Tcore) - 273.15)
     export_tables || return res
 
     days = collect(0.0:1.0:floor(t_reached / DAY))
@@ -826,6 +867,15 @@ function run_case(stage::Symbol, c::Int, θ::Vector{Float64}, limit_s::Float64=6
         daily.dR = [window_resistance(d * DAY, tvec, Ri, I) - R0 for d in days]
     end
     daily.C_Ah = [interp1(tvec, C, d * DAY) for d in days]
+    # mean cell temperature (°C) over the saved points of each day (the calendar runs save
+    # once a day, so there it is the value at that time)
+    Tsurf = G.Tsurf(sol)
+    function daymean(v, d)
+        ks = searchsortedfirst(tvec, (d - 0.5) * DAY):searchsortedlast(tvec, (d + 0.5) * DAY)
+        return (isempty(ks) ? interp1(tvec, v, d * DAY) : mean(@view v[ks])) - 273.15
+    end
+    daily.T_core_C = [daymean(Tcore, d) for d in days]
+    daily.T_surf_C = [daymean(Tsurf, d) for d in days]
     for (col, g) in (("Qloss_SEI_Ah", G.Qsei), ("Qloss_plating_Ah", G.Qpl), ("Qloss_cracking_Ah", G.Qcr),
                      ("Qloss_LAMp_Ah", G.QlamP), ("Qloss_LAMn_Ah", G.QlamN))
         v = g(sol)
@@ -953,6 +1003,7 @@ function write_best(T::Tracker, outdir)
         "calendar_coefficients" => stage == :cyclic ? FIXED_CALENDAR_COEFFS[] : nothing,
         "cases" => [Dict("name" => cases[i].name, "T_C" => cases[i].T_C,
                          "loss" => finite(r.loss), "complete" => r.complete,
+                         "T_core_mean_C" => finite(r.T_core_mean), "T_core_max_C" => finite(r.T_core_max),
                          "rmse" => Dict(String(k) => v for (k, v) in r.rmse))
                     for (i, r) in enumerate(T.best_cases)],
         "parameters_by_temperature" => [Dict("T_C" => row.T_C, "values" => row.values)
@@ -1035,8 +1086,8 @@ function evaluate_population!(T::Tracker, U::AbstractMatrix, outdir, io)
     if improved
         for (c, r) in enumerate(T.best_cases)
             errs = join(["rmse_$k=$(@sprintf("%.3g", v))" for (k, v) in sort(collect(r.rmse))], " ")
-            logmsg(io, @sprintf("    %-22s T=%5.1f°C loss %.3g  %s%s", CASES[stage][c].name, CASES[stage][c].T_C,
-                                r.loss, errs, r.complete ? "" : "  [incomplete: $(r.retcode) at day $(round(r.t_reached, digits=1))]"))
+            logmsg(io, @sprintf("    %-22s T=%5.1f°C (core mean %.1f, max %.1f) loss %.3g  %s%s", CASES[stage][c].name,
+                                CASES[stage][c].T_C, r.T_core_mean, r.T_core_max, r.loss, errs, r.complete ? "" : "  [incomplete: $(r.retcode) at day $(round(r.t_reached, digits=1))]"))
         end
     end
     # CMA-ES needs finite values
@@ -1070,7 +1121,8 @@ function run_stage(stage, cfg, outdir, io)
     logmsg(io, "=== Stage $stage: $(length(cases)) experiments, $n coefficients ===")
     for c in cases
         nq = Dict(q => count(tg -> tg.qty == q, c.targets) for q in unique(tg.qty for tg in c.targets))
-        logmsg(io, @sprintf("  %-22s T=%5.1f°C soc %.2f-%.2f  data points %s", c.name, c.T_C, c.soc_min, c.soc_max, nq))
+        logmsg(io, @sprintf("  %-22s T=%5.1f°C chamber %4.1f°C soc %.2f-%.2f  data points %s", c.name, c.T_C,
+                            c.T_amb_C, c.soc_min, c.soc_max, nq))
     end
     for (s, deg) in zip(STAGE_SPECS[stage], DEGREES[stage])
         logmsg(io, "  $(rpad(s.name, 14)) degree $deg  $(s.logscale ? "log10" : "linear")  [$(s.lo), $(s.hi)]")
